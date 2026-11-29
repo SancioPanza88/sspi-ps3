@@ -32,7 +32,7 @@ CFLAGS		=	-O2 -Wall -Wno-unused-function -std=gnu99 -mcpu=cell $(MACHDEP) $(INCL
 CXXFLAGS	=	-O2 -Wall -mcpu=cell $(MACHDEP) $(INCLUDE)
 LDFLAGS		=	$(MACHDEP) -Wl,-Map,$(notdir $@).map
 
-LIBS		:=	-lcurl -lpolarssl -lzip -lz -lunrar -lun7zip -lstdc++ \
+LIBS		:=	-lcurl -lpolarssl -lzip -lz -lunrar -lun7zip -lstdc++ -lsysfs \
 			-lrsx -lgcm_sys -lio -lnet -lsysutil -lsysmodule -lrt -llv2 -lm
 
 #---------------------------------------------------------------------------------
