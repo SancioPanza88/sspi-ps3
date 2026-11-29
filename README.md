@@ -13,7 +13,8 @@ Tutto con il controller, più una pagina web per il telefono.
 
 - **Release**: scarica `SSPI-PS3.pkg` dalla pagina [Releases](https://github.com/SancioPanza88/sspi-ps3/releases).
 - **Ultima build**: ogni push compila il pacchetto in [GitHub Actions](https://github.com/SancioPanza88/sspi-ps3/actions)
-  (artifact `SSPI-PS3`).
+  e lo pubblica nel ramo [`pkg`](https://github.com/SancioPanza88/sspi-ps3/tree/pkg). Link diretto, comodo anche dal
+  browser del PS3: `https://github.com/SancioPanza88/sspi-ps3/raw/pkg/SSPI-PS3.pkg`
 
 | File | Per cosa |
 | --- | --- |
