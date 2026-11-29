@@ -651,7 +651,7 @@ static void process(qitem_t *it)
     if (it->sha256[0] && !strchr(files, '\n')) {
         set_state(it, Q_VERIFYING);
         char hex[65];
-        int hr = sha256_file(files, hex, &g_cancel, on_progress, it);
+        int hr = sspi_sha256_file(files, hex, &g_cancel, on_progress, it);
         if (hr == -2 || is_cancelled(it)) return;
         if (hr != 0 || !str_eq_ci(hex, it->sha256)) {
             plat_unlink(files);

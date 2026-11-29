@@ -18,7 +18,7 @@ static const uint32_t K[64] = {
 
 #define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
-static void block(sha256_t *c, const uint8_t *p)
+static void block(sspi_sha256_t *c, const uint8_t *p)
 {
     uint32_t w[64], a, b, cc, d, e, f, g, h;
     for (int i = 0; i < 16; i++)
@@ -43,7 +43,7 @@ static void block(sha256_t *c, const uint8_t *p)
     c->state[4] += e; c->state[5] += f; c->state[6] += g; c->state[7] += h;
 }
 
-void sha256_init(sha256_t *c)
+void sspi_sha256_init(sspi_sha256_t *c)
 {
     static const uint32_t init[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                                       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
@@ -52,7 +52,7 @@ void sha256_init(sha256_t *c)
     c->used = 0;
 }
 
-void sha256_update(sha256_t *c, const void *data, size_t len)
+void sspi_sha256_update(sspi_sha256_t *c, const void *data, size_t len)
 {
     const uint8_t *p = data;
     c->bits += (uint64_t)len * 8;
@@ -67,28 +67,28 @@ void sha256_update(sha256_t *c, const void *data, size_t len)
     if (len) { memcpy(c->buf, p, len); c->used = len; }
 }
 
-void sha256_final(sha256_t *c, uint8_t out[32])
+void sspi_sha256_final(sspi_sha256_t *c, uint8_t out[32])
 {
     uint64_t bits = c->bits;
     uint8_t pad = 0x80, zero = 0, len[8];
-    sha256_update(c, &pad, 1);
-    while (c->used != 56) sha256_update(c, &zero, 1);
+    sspi_sha256_update(c, &pad, 1);
+    while (c->used != 56) sspi_sha256_update(c, &zero, 1);
     for (int i = 0; i < 8; i++) len[i] = (uint8_t)(bits >> (56 - 8 * i));
-    sha256_update(c, len, 8);
+    sspi_sha256_update(c, len, 8);
     for (int i = 0; i < 8; i++) {
         out[i * 4] = (uint8_t)(c->state[i] >> 24); out[i * 4 + 1] = (uint8_t)(c->state[i] >> 16);
         out[i * 4 + 2] = (uint8_t)(c->state[i] >> 8); out[i * 4 + 3] = (uint8_t)c->state[i];
     }
 }
 
-void sha256_hex(const uint8_t d[32], char out[65])
+void sspi_sha256_hex(const uint8_t d[32], char out[65])
 {
     static const char hx[] = "0123456789abcdef";
     for (int i = 0; i < 32; i++) { out[i * 2] = hx[d[i] >> 4]; out[i * 2 + 1] = hx[d[i] & 15]; }
     out[64] = 0;
 }
 
-int sha256_file(const char *path, char out_hex[65], volatile int *cancel,
+int sspi_sha256_file(const char *path, char out_hex[65], volatile int *cancel,
                 void (*progress)(uint64_t, uint64_t, void *), void *ctx)
 {
     FILE *f = fopen(path, "rb");
@@ -98,13 +98,13 @@ int sha256_file(const char *path, char out_hex[65], volatile int *cancel,
     if (!buf) { fclose(f); return -1; }
     int64_t total = plat_file_size(path);
     uint64_t done = 0;
-    sha256_t c;
-    sha256_init(&c);
+    sspi_sha256_t c;
+    sspi_sha256_init(&c);
     for (;;) {
         if (cancel && *cancel) { free(buf); fclose(f); return -2; }
         size_t r = fread(buf, 1, chunk, f);
         if (!r) break;
-        sha256_update(&c, buf, r);
+        sspi_sha256_update(&c, buf, r);
         done += r;
         if (progress) progress(done, total > 0 ? (uint64_t)total : done, ctx);
     }
@@ -113,7 +113,7 @@ int sha256_file(const char *path, char out_hex[65], volatile int *cancel,
     fclose(f);
     if (err) return -1;
     uint8_t d[32];
-    sha256_final(&c, d);
-    sha256_hex(d, out_hex);
+    sspi_sha256_final(&c, d);
+    sspi_sha256_hex(d, out_hex);
     return 0;
 }

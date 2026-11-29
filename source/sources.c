@@ -459,11 +459,11 @@ void sources_init(void)
 
 static void make_id(const char *seed, char *out, size_t n)
 {
-    sha256_t c; uint8_t d[32]; char hex[65];
-    sha256_init(&c);
-    sha256_update(&c, seed, strlen(seed));
-    sha256_final(&c, d);
-    sha256_hex(d, hex);
+    sspi_sha256_t c; uint8_t d[32]; char hex[65];
+    sspi_sha256_init(&c);
+    sspi_sha256_update(&c, seed, strlen(seed));
+    sspi_sha256_final(&c, d);
+    sspi_sha256_hex(d, hex);
     hex[12] = 0;
     str_copy(out, hex, n);
 }

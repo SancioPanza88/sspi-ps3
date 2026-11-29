@@ -33,7 +33,7 @@ CXXFLAGS	=	-O2 -Wall -mcpu=cell $(MACHDEP) $(INCLUDE)
 LDFLAGS		=	$(MACHDEP) -Wl,-Map,$(notdir $@).map
 
 LIBS		:=	-lcurl -lpolarssl -lzip -lz -lunrar -lun7zip -lstdc++ -lsysfs \
-			-lrsx -lgcm_sys -lio -lnet -lsysutil -lsysmodule -lrt -llv2 -lm
+			-lrsx -lgcm_sys -lio -lnet -lnetctl -lsysutil -lsysmodule -lrt -llv2 -lm
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
