@@ -1,0 +1,64 @@
+name: Build PS3 PKG
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # La toolchain precompilata richiede OpenSSL 1.1 e Python 2.7 (pkg.py / sfo.py)
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git make xz-utils \
+            python2.7 libgmp10 libssl1.1 libelf1 zlib1g python3 python3-pil fonts-inter
+          ln -sf /usr/bin/python2.7 /usr/bin/python2
+
+      - uses: actions/checkout@v4
+
+      - name: Install PS3 toolchain (PSL1GHT)
+        run: |
+          curl -sL https://github.com/bucanero/ps3toolchain/releases/download/ubuntu-latest-fad3b5fb/ps3dev-ubuntu-latest-2020-08-31.tar.gz | tar xz -C /opt
+          echo "PS3DEV=/opt/ps3dev" >> $GITHUB_ENV
+          echo "PSL1GHT=/opt/ps3dev" >> $GITHUB_ENV
+          echo "/opt/ps3dev/bin:/opt/ps3dev/ppu/bin" >> $GITHUB_PATH
+
+      - name: Build
+        run: |
+          VERSION=$(cat VERSION 2>/dev/null || echo 1.0.0)
+          BUILD_ID=$(echo $GITHUB_SHA | cut -c1-12)
+          make pkg VERSION=$VERSION BUILD_ID=$BUILD_ID
+          mkdir -p out
+          cp SSPI-PS3.gnpdrm.pkg out/SSPI-PS3.pkg
+          cp SSPI-PS3.pkg out/SSPI-PS3-debug.pkg
+          cp SSPI-PS3.self out/EBOOT.BIN
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SSPI-PS3
+          path: out/*
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apt-get install -y --no-install-recommends gnupg
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
+          apt-get update && apt-get install -y gh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gh release create "$GITHUB_REF_NAME" out/* --title "SSPI PS3 $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md || \
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber
