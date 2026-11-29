@@ -376,12 +376,12 @@ static void handle_client(int c)
 
 static void server(void *arg)
 {
-    (void)arg;
+    int ls = (int)(intptr_t)arg;
     g_running = 1;
     while (g_run) {
         struct sockaddr_in a;
         socklen_t al = sizeof(a);
-        int c = accept(g_sock, (struct sockaddr *)&a, &al);
+        int c = accept(ls, (struct sockaddr *)&a, &al);
         if (c < 0) {
             if (!g_run) break;
             plat_sleep_ms(100);
@@ -394,8 +394,9 @@ static void server(void *arg)
         shutdown(c, SHUT_RDWR);
         close(c);
     }
-    if (g_sock >= 0) close(g_sock);
-    g_sock = -1;
+    lock();
+    if (g_sock == ls) { close(ls); g_sock = -1; }
+    unlock();
     g_running = 0;
 }
 
@@ -415,12 +416,21 @@ void pair_start(void)
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s, 4) != 0) { close(s); return; }
     g_sock = s;
     g_run = 1;
-    plat_thread_start(server, NULL, "sspi_phone", 256);
+    if (plat_thread_start(server, (void *)(intptr_t)s, "sspi_phone", 256) != 0) {
+        close(s);
+        g_sock = -1;
+        g_run = 0;
+    }
 }
 
 void pair_stop(void)
 {
     g_run = 0;
-    if (g_sock >= 0) shutdown(g_sock, SHUT_RDWR);
+    lock();
+    int s = g_sock;
+    g_sock = -1;
+    unlock();
+    /* chiudere il socket sblocca accept() nel thread del server */
+    if (s >= 0) { shutdown(s, SHUT_RDWR); close(s); }
     for (int i = 0; i < 40 && g_running; i++) plat_sleep_ms(50);
 }

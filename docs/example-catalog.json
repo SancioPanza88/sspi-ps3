@@ -1,0 +1,37 @@
+{
+  "format": "sspi-ps3-catalog-v1",
+  "id": "esempio",
+  "name": "Catalogo di esempio",
+  "description": "Modello da copiare: sostituisci i link con i tuoi file homebrew.",
+  "titles": [
+    {
+      "titleId": "NPUB30001",
+      "name": "La mia app homebrew",
+      "region": "US",
+      "description": "Breve descrizione mostrata nella schermata dei dettagli.",
+      "packages": [
+        {
+          "kind": "base",
+          "label": "v1.00",
+          "url": "https://example.com/ps3/my_app_v1.00.pkg",
+          "size": 3145728,
+          "version": "01.00",
+          "requiredFirmware": "4.80"
+        },
+        {
+          "kind": "update",
+          "label": "Aggiornamento 1.02",
+          "url": "https://example.com/ps3/my_app_update_1.02.zip",
+          "version": "01.02"
+        }
+      ]
+    },
+    {
+      "titleId": "NPEB30002",
+      "name": "Tema di esempio",
+      "region": "EU",
+      "url": "https://example.com/ps3/theme.pkg",
+      "kind": "theme"
+    }
+  ]
+}

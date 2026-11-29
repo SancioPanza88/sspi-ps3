@@ -10,6 +10,12 @@
 #include "pair.h"
 #include "util.h"
 
+#ifdef SSPI_PS3
+#include <sys/process.h>
+/* priorità del thread principale e stack da 1 MB (il default di PSL1GHT è piccolo) */
+SYS_PROCESS_PARAM(1001, 0x100000);
+#endif
+
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
