@@ -18,9 +18,10 @@
 #include <arpa/inet.h>
 
 static fb_t back;
+static int presents, idle_frames;
 static int exit_req;
 static int frame;
-static char data_dir[512], app_dir[512], pkg_dir[512], usb_dir[8][512];
+static char data_dir[512], app_dir[512], pkg_dir[512], hdd_dir[512], usb_dir[8][512];
 
 typedef struct { int frame; uint32_t buttons; char shot[128]; int quit; } step_t;
 static step_t steps[512];
@@ -66,6 +67,7 @@ int plat_init(void)
     str_printf(app_dir, sizeof(app_dir), "%s/game/SSPI00001/USRDIR", root);
     str_printf(data_dir, sizeof(data_dir), "%s/userdata", app_dir);
     str_printf(pkg_dir, sizeof(pkg_dir), "%s/packages", root);
+    str_copy(hdd_dir, root, sizeof(hdd_dir));
     for (int i = 0; i < 8; i++) str_printf(usb_dir[i], sizeof(usb_dir[i]), "%s/dev_usb00%d", root, i);
     plat_mkdirs(data_dir);
     back.w = SCREEN_W;
@@ -75,7 +77,11 @@ int plat_init(void)
     return back.px ? 0 : -1;
 }
 
-void plat_shutdown(void) { free(back.px); }
+void plat_shutdown(void)
+{
+    if (getenv("SSPI_STATS")) fprintf(stderr, "frames=%d drawn=%d idle=%d\n", frame, presents, idle_frames);
+    free(back.px);
+}
 fb_t *plat_backbuffer(void) { return &back; }
 
 static void save_ppm(const char *name)
@@ -96,13 +102,21 @@ static void save_ppm(const char *name)
 
 static uint32_t cur_buttons;
 
-void plat_present(void)
+static void host_tick(void)
 {
     for (int i = 0; i < nsteps; i++)
         if (steps[i].frame == frame && steps[i].shot[0]) save_ppm(steps[i].shot);
     frame++;
+}
+
+void plat_present(void)
+{
+    host_tick();
+    presents++;
     usleep(16000);
 }
+
+int plat_host_presents(void) { return presents; }
 
 uint32_t plat_buttons(void)
 {
@@ -129,6 +143,9 @@ uint64_t plat_ticks_ms(void)
 }
 
 void plat_sleep_ms(int ms) { usleep(ms * 1000); }
+
+void plat_idle(int ms) { host_tick(); usleep(ms * 1000); idle_frames++; }
+int plat_host_idle_frames(void) { return idle_frames; }
 
 typedef struct { void (*fn)(void *); void *arg; } tstart_t;
 static void *tramp(void *a)
@@ -210,6 +227,7 @@ uint64_t plat_free_space(const char *path)
 
 const char *plat_data_dir(void) { return data_dir; }
 const char *plat_app_dir(void) { return app_dir; }
+const char *plat_hdd_root(void) { return hdd_dir; }
 const char *plat_packages_dir(void) { return pkg_dir; }
 const char *plat_usb_root(int i) { return usb_dir[CLAMP(i, 0, 7)]; }
 int plat_usb_count(void) { return 8; }

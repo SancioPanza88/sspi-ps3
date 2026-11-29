@@ -1,3 +1,16 @@
+**SSPI PS3 1.1.0**
+
+- **Download più veloci**: fino a 8 connessioni parallele (predefinite 4), buffer di rete più grandi, ritorno automatico
+  a una connessione se il server non supporta Range. Alla pausa non si perdono i dati già scaricati.
+- **Niente più blocchi in installazione**: rimossa la chiamata a webMAN MOD con l'app aperta (era la causa del blocco).
+  Nuova installazione automatica tramite la coda dell'XMB: il PS3 installa i pacchetti quando esci da SSPI.
+- **HDD o USB**: impostazioni separate per "Scarica in" e "Installa / salva in", destinazione scelta anche per ogni
+  download (△ nei dettagli). Cartelle di gioco in GAMES, ISO in PS3ISO/PS2ISO/PSXISO/PSPISO, divisione automatica dei
+  file oltre 4 GB su FAT32.
+- **Più fluida**: ridisegno solo quando serve, cataloghi, libreria, USB e spazio libero letti in background,
+  salvataggi della coda fuori dal thread dell'interfaccia.
+- Correzioni: controllo "già in coda" con link simili, dettagli chiusi in modo sicuro se un catalogo si aggiorna.
+
 Prima versione di **SSPI PS3**, porting per PlayStation 3 (CFW / PS3HEN) di SSPI.
 
 **Installa** `SSPI-PS3.pkg` da *Gioco › Package Manager › Installa pacchetti* (su HEN attiva prima HEN).

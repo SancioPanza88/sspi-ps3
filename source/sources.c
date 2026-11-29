@@ -427,6 +427,28 @@ static int load_source_file(source_t *s)
     return rc;
 }
 
+int sources_find_id(const char *id)
+{
+    for (int i = 0; i < g_nsrc; i++) if (!strcmp(g_src[i].id, id)) return i;
+    return -1;
+}
+
+void sources_catalog_path(int i, char *out, size_t n)
+{
+    if (i < 0 || i >= g_nsrc) { out[0] = 0; return; }
+    catalog_path(&g_src[i], out, n);
+}
+
+static int g_lazy;
+
+/* Legge solo l'elenco delle sorgenti: i cataloghi li carica l'interfaccia in background */
+void sources_init_registry(void)
+{
+    g_lazy = 1;
+    sources_init();
+    g_lazy = 0;
+}
+
 void sources_init(void)
 {
     char p[512], dir[512];
@@ -451,7 +473,7 @@ void sources_init(void)
         s->updated = (uint32_t)json_num(e, "updated", 0);
         if (!s->file[0] || strchr(s->file, '/')) continue;
         g_nsrc++;
-        load_source_file(s);
+        if (!g_lazy) load_source_file(s);
     }
     json_free(root);
     g_gen++;
@@ -473,51 +495,55 @@ static void fix_indices(source_t *s, int idx)
     for (int t = 0; t < s->ntitles; t++) s->titles[t].source = idx;
 }
 
-int sources_install_file(const char *tmp_path, const char *origin_url, int replace, char *err, size_t en)
+int sources_parse_file(const char *path, source_t *out, char *err, size_t en)
 {
     size_t len;
-    char *text = file_read_all(tmp_path, &len, MAX_CATALOG_BYTES);
+    memset(out, 0, sizeof(*out));
+    char *text = file_read_all(path, &len, MAX_CATALOG_BYTES);
     if (!text) { str_copy(err, L("Catalogo vuoto o troppo grande.", "Catalog empty or too large."), en); return -1; }
+    int rc = parse_catalog(out, text, len, err, en);
+    free(text);
+    if (rc != 0) free_titles(out);
+    return rc;
+}
 
+void sources_discard(source_t *parsed) { free_titles(parsed); }
+
+int sources_commit(source_t *parsed, const char *text_path, int move_text, const char *origin_url, int replace,
+                   char *err, size_t en)
+{
     /* un URL già presente aggiorna la sorgente esistente */
     if (replace < 0 && origin_url && origin_url[0])
         for (int i = 0; i < g_nsrc; i++) if (!strcmp(g_src[i].url, origin_url)) replace = i;
+    if (replace >= g_nsrc) replace = -1;
     if (replace < 0 && g_nsrc >= MAX_SOURCES) {
-        free(text);
+        free_titles(parsed);
         str_copy(err, L("Troppe sorgenti installate.", "Too many sources installed."), en);
         return -1;
     }
-
-    source_t parsed;
-    memset(&parsed, 0, sizeof(parsed));
-    if (parse_catalog(&parsed, text, len, err, en) != 0) {
-        free_titles(&parsed);
-        free(text);
-        return -1;
-    }
-
     int slot;
     source_t *s;
     if (replace >= 0) {
         slot = replace;
         s = &g_src[slot];
         free_titles(s);
-        s->titles = parsed.titles;
-        s->ntitles = parsed.ntitles;
-        s->npkgs = parsed.npkgs;
-        if (parsed.name[0]) str_copy(s->name, parsed.name, sizeof(s->name));
-        if (parsed.desc[0]) str_copy(s->desc, parsed.desc, sizeof(s->desc));
+        s->titles = parsed->titles;
+        s->ntitles = parsed->ntitles;
+        s->npkgs = parsed->npkgs;
+        if (parsed->name[0]) str_copy(s->name, parsed->name, sizeof(s->name));
+        if (parsed->desc[0]) str_copy(s->desc, parsed->desc, sizeof(s->desc));
     } else {
         slot = g_nsrc;
         s = &g_src[slot];
-        *s = parsed;
+        *s = *parsed;
         char id[64];
-        if (parsed.id[0]) { str_copy(id, parsed.id, sizeof(id)); path_sanitize_name(id); }
-        else make_id(origin_url && origin_url[0] ? origin_url : tmp_path, id, sizeof(id));
+        const char *seed = origin_url && origin_url[0] ? origin_url : text_path;
+        if (parsed->id[0]) { str_copy(id, parsed->id, sizeof(id)); path_sanitize_name(id); }
+        else make_id(seed, id, sizeof(id));
         for (int i = 0; i < g_nsrc; i++)
             if (!strcmp(g_src[i].id, id)) {
                 char h[16];
-                make_id(origin_url && origin_url[0] ? origin_url : tmp_path, h, 8);
+                make_id(seed, h, 8);
                 str_cat(id, "-", sizeof(id));
                 str_cat(id, h, sizeof(id));
                 break;
@@ -534,22 +560,32 @@ int sources_install_file(const char *tmp_path, const char *origin_url, int repla
                 if (slash) *slash = 0;
                 str_copy(s->name, host, sizeof(s->name));
             } else {
-                str_copy(s->name, path_basename(tmp_path), sizeof(s->name));
+                str_copy(s->name, path_basename(text_path), sizeof(s->name));
             }
         }
         s->enabled = 1;
         g_nsrc++;
     }
+    memset(parsed, 0, sizeof(*parsed));
     fix_indices(s, slot);
     s->updated = (uint32_t)time(NULL);
     s->error[0] = 0;
     char dest[600];
     catalog_path(s, dest, sizeof(dest));
-    file_write_atomic(dest, text, len);
-    free(text);
+    if (strcmp(dest, text_path) != 0) {
+        plat_unlink(dest);
+        if (!move_text || plat_rename(text_path, dest) != 0) file_copy(text_path, dest, NULL, NULL, NULL);
+    }
     sources_save_registry();
     g_gen++;
     return slot;
+}
+
+int sources_install_file(const char *path, const char *origin_url, int replace, char *err, size_t en)
+{
+    source_t parsed;
+    if (sources_parse_file(path, &parsed, err, en) != 0) return -1;
+    return sources_commit(&parsed, path, 0, origin_url, replace, err, en);
 }
 
 void sources_remove(int i)

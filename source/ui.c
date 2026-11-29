@@ -13,6 +13,7 @@
 #include "extract.h"
 #include "pair.h"
 #include "qrcodegen.h"
+#include "install.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,7 +75,7 @@ static int sel_src, scroll_src;
 
 /* USB */
 typedef struct { char path[512]; char name[160]; uint64_t size; int dev; int kind; } usb_file_t;
-enum { UF_PKG, UF_ARCHIVE, UF_CATALOG };
+enum { UF_PKG, UF_ARCHIVE, UF_CATALOG, UF_ISO };
 static usb_file_t *usb_files;
 static int nusb, sel_usb, scroll_usb;
 
@@ -104,18 +105,33 @@ typedef struct { char msg[200]; uint32_t color; uint64_t until; } toast_t;
 static toast_t toasts[4];
 static int ntoasts;
 
-/* attività in background (download dei cataloghi) */
+/* lavori in background sui cataloghi: download, importazione da USB, caricamento all'avvio.
+ * Un solo thread li esegue in ordine; il thread UI applica i risultati (operazione rapida). */
+enum { JOB_FETCH, JOB_FILE, JOB_LOAD };
 typedef struct {
-    char url[512], tmp[512], err[256];
-    int replace;
-    volatile int done, rc;
-} bgtask_t;
-static bgtask_t *tasks[8];
-static int ntasks;
+    int kind, started, quiet;
+    char url[512], src[512], tmp[512], sid[64], err[256];
+    int rc;
+    source_t parsed;
+    volatile int done;
+} job_t;
+#define MAX_JOBS 48
+static job_t *jobs[MAX_JOBS];
+static int njobs;
+static plat_mutex_t job_lock;
+static volatile int bg_quit;
 
-/* informazioni cache */
-static uint64_t free_hdd, free_checked;
+/* informazioni aggiornate dal thread "info" */
+static volatile uint64_t info_free_hdd;
+static volatile int info_pending, info_usb_mask, info_ready;
 static char fw[32];
+
+/* stato della coda calcolato a ogni aggiornamento */
+static int q_active, q_working;
+static int detail_gen = -1, detail_dest;
+static uint64_t next_redraw;
+static int force_redraw = 1;
+static uint32_t *bg_cache;
 
 /* QR */
 static uint8_t qr_code[qrcodegen_BUFFER_LEN_MAX];
@@ -303,68 +319,136 @@ static void empty_state(const char *title, const char *msg)
 
 /* ---------------- attività in background ---------------- */
 
-static void task_thread(void *arg)
+static void job_run(job_t *j)
 {
-    bgtask_t *t = arg;
-    char *data = NULL;
-    size_t len = 0;
-    t->rc = http_get(t->url, &data, &len, 24 * 1024 * 1024, 120, t->err, sizeof(t->err));
-    if (t->rc == HTTP_OK) {
-        FILE *f = fopen(t->tmp, "wb");
-        if (!f || fwrite(data, 1, len, f) != len) { t->rc = -1; str_copy(t->err, L("Scrittura non riuscita", "Write failed"), sizeof(t->err)); }
-        if (f) fclose(f);
+    http_opts_t o = { (volatile int *)&bg_quit, NULL, NULL, 0 };
+    uint64_t total = 0;
+    const char *path = j->tmp;
+    switch (j->kind) {
+    case JOB_FETCH:
+        j->rc = http_download(j->url, j->tmp, 0, &o, &total, j->err, sizeof(j->err));
+        if (j->rc != HTTP_OK) return;
+        break;
+    case JOB_FILE:
+        if (file_copy(j->src, j->tmp, NULL, NULL, NULL) != 0) {
+            j->rc = -1;
+            str_copy(j->err, L("Lettura del file non riuscita", "Could not read the file"), sizeof(j->err));
+            return;
+        }
+        break;
+    default:
+        path = j->src;
     }
-    free(data);
-    t->done = 1;
+    j->rc = sources_parse_file(path, &j->parsed, j->err, sizeof(j->err)) == 0 ? 0 : -2;
 }
 
-static void start_source_download(const char *url, int replace)
+static void job_thread(void *arg)
 {
-    if (ntasks >= 8) { ui_toast(L("Troppi aggiornamenti in corso", "Too many updates running"), COL_WARN); return; }
-    bgtask_t *t = calloc(1, sizeof(bgtask_t));
-    if (!t) return;
-    str_copy(t->url, url, sizeof(t->url));
+    (void)arg;
+    while (!bg_quit) {
+        job_t *j = NULL;
+        plat_mutex_lock(&job_lock);
+        for (int i = 0; i < njobs; i++) if (!jobs[i]->started) { j = jobs[i]; j->started = 1; break; }
+        plat_mutex_unlock(&job_lock);
+        if (!j) { plat_sleep_ms(100); continue; }
+        job_run(j);
+        j->done = 1;
+    }
+}
+
+static job_t *job_add(int kind)
+{
+    if (njobs >= MAX_JOBS) { ui_toast(L("Troppe operazioni in corso", "Too many operations running"), COL_WARN); return NULL; }
+    job_t *j = calloc(1, sizeof(job_t));
+    if (!j) return NULL;
+    j->kind = kind;
     char name[48];
-    str_printf(name, sizeof(name), "catalog_%u.tmp", (unsigned)(rand_u32() % 1000000));
-    path_join(t->tmp, sizeof(t->tmp), plat_data_dir(), name);
-    t->replace = replace;
-    tasks[ntasks++] = t;
-    plat_thread_start(task_thread, t, "sspi_catalog", 512);
+    str_printf(name, sizeof(name), "catalog_%u.tmp", (unsigned)(rand_u32() % 10000000));
+    path_join(j->tmp, sizeof(j->tmp), plat_data_dir(), name);
+    return j;
 }
 
-static void poll_tasks(void)
+static void job_push(job_t *j)
 {
-    for (int i = 0; i < ntasks; i++) {
-        bgtask_t *t = tasks[i];
-        if (!t->done) continue;
+    plat_mutex_lock(&job_lock);
+    jobs[njobs++] = j;
+    plat_mutex_unlock(&job_lock);
+    force_redraw = 1;
+}
+
+static void start_source_download(const char *url, const char *sid)
+{
+    job_t *j = job_add(JOB_FETCH);
+    if (!j) return;
+    str_copy(j->url, url, sizeof(j->url));
+    str_copy(j->sid, sid ? sid : "", sizeof(j->sid));
+    job_push(j);
+}
+
+static void start_source_file(const char *path)
+{
+    job_t *j = job_add(JOB_FILE);
+    if (!j) return;
+    str_copy(j->src, path, sizeof(j->src));
+    job_push(j);
+}
+
+static void start_source_load(int i)
+{
+    job_t *j = job_add(JOB_LOAD);
+    if (!j) return;
+    sources_catalog_path(i, j->src, sizeof(j->src));
+    str_copy(j->sid, sources_get(i)->id, sizeof(j->sid));
+    j->quiet = 1;
+    job_push(j);
+}
+
+static int poll_jobs(void)
+{
+    int changed = 0;
+    for (int i = 0; i < njobs; i++) {
+        job_t *j = jobs[i];
+        if (!j->done) continue;
         char msg[300], err[256];
-        if (t->rc == HTTP_OK) {
-            int idx = sources_install_file(t->tmp, t->url, t->replace, err, sizeof(err));
-            if (idx >= 0) {
-                source_t *s = sources_get(idx);
-                str_printf(msg, sizeof(msg), "%s: %s (%d %s)", L("Sorgente pronta", "Source ready"), s->name, s->ntitles, L("titoli", "titles"));
-                ui_toast(msg, COL_OK);
+        int replace = j->sid[0] ? sources_find_id(j->sid) : -1;
+        if (j->rc == 0) {
+            if (j->sid[0] && replace < 0) {
+                sources_discard(&j->parsed); /* sorgente rimossa nel frattempo */
             } else {
-                str_printf(msg, sizeof(msg), "%s: %s", L("Catalogo non valido", "Invalid catalog"), err);
-                ui_toast(msg, COL_ERR);
+                int idx = sources_commit(&j->parsed, j->kind == JOB_LOAD ? j->src : j->tmp, j->kind != JOB_LOAD,
+                                         j->kind == JOB_FETCH ? j->url : (replace >= 0 ? sources_get(replace)->url : ""),
+                                         replace, err, sizeof(err));
+                if (idx >= 0 && !j->quiet) {
+                    source_t *s = sources_get(idx);
+                    str_printf(msg, sizeof(msg), "%s: %s (%d %s)", L("Sorgente pronta", "Source ready"), s->name, s->ntitles, L("titoli", "titles"));
+                    ui_toast(msg, COL_OK);
+                } else if (idx < 0) {
+                    ui_toast(err, COL_ERR);
+                }
             }
         } else {
-            str_printf(msg, sizeof(msg), "%s: %s", L("Download sorgente fallito", "Source download failed"), t->err);
+            if (j->kind == JOB_FETCH) str_printf(msg, sizeof(msg), "%s: %s", L("Download sorgente fallito", "Source download failed"), j->err);
+            else str_printf(msg, sizeof(msg), "%s: %s", L("Catalogo non valido", "Invalid catalog"), j->err);
             ui_toast(msg, COL_ERR);
-            if (t->replace >= 0 && sources_get(t->replace)) str_copy(sources_get(t->replace)->error, t->err, sizeof(sources_get(t->replace)->error));
+            if (replace >= 0) str_copy(sources_get(replace)->error, j->err, sizeof(sources_get(replace)->error));
         }
-        plat_unlink(t->tmp);
-        free(t);
-        memmove(&tasks[i], &tasks[i + 1], sizeof(bgtask_t *) * (size_t)(ntasks - i - 1));
-        ntasks--;
+        if (j->kind != JOB_LOAD) plat_unlink(j->tmp);
+        plat_mutex_lock(&job_lock);
+        memmove(&jobs[i], &jobs[i + 1], sizeof(job_t *) * (size_t)(njobs - i - 1));
+        njobs--;
+        plat_mutex_unlock(&job_lock);
+        free(j);
         i--;
+        changed = 1;
     }
     char url[512], note[200];
     while (pair_take_source(url, sizeof(url))) {
         ui_toast(L("Sorgente ricevuta dal telefono, download in corso…", "Source received from phone, downloading…"), COL_ACCENT);
-        start_source_download(url, -1);
+        start_source_download(url, NULL);
+        changed = 1;
     }
-    while (pair_take_notice(note, sizeof(note))) ui_toast(note, COL_OK);
+    while (pair_take_notice(note, sizeof(note))) { ui_toast(note, COL_OK); changed = 1; }
+    return changed;
 }
 
 static void refresh_all_sources(void)
@@ -372,11 +456,28 @@ static void refresh_all_sources(void)
     int n = 0;
     for (int i = 0; i < sources_count(); i++) {
         source_t *s = sources_get(i);
-        if (s->url[0]) { start_source_download(s->url, i); n++; }
+        if (s->url[0]) { start_source_download(s->url, s->id); n++; }
     }
     if (!n) ui_toast(L("Nessuna sorgente da aggiornare", "No source to refresh"), COL_TEXT2);
     else ui_toast(L("Aggiornamento sorgenti…", "Refreshing sources…"), COL_ACCENT);
 }
+
+/* spazio libero, chiavette collegate e installazioni in attesa: letti fuori dal thread UI */
+static void info_thread(void *arg)
+{
+    (void)arg;
+    while (!bg_quit) {
+        int mask = 0;
+        for (int i = 0; i < plat_usb_count(); i++) if (plat_is_dir(plat_usb_root(i))) mask |= 1 << i;
+        info_usb_mask = mask;
+        info_free_hdd = plat_free_space(plat_hdd_root());
+        info_pending = install_pending_tasks();
+        info_ready = 1;
+        for (int i = 0; i < 30 && !bg_quit; i++) plat_sleep_ms(100);
+    }
+}
+
+static int usb_present(int dest) { return dest <= 0 || (info_usb_mask & (1 << (dest - 1))); }
 
 /* ---------------- barra superiore e inferiore ---------------- */
 
@@ -409,7 +510,7 @@ static void draw_topbar(void)
         int active = i == tab;
         gfx_text(FONT_MEDIUM, x, 28, n, active ? COL_TEXT : COL_TEXT3, 255);
         if (i == TAB_DOWNLOADS) {
-            int act = queue_active_count();
+            int act = q_active;
             if (act > 0) {
                 char c[8];
                 str_printf(c, sizeof(c), "%d", act);
@@ -425,9 +526,9 @@ static void draw_topbar(void)
 
     /* stato a destra */
     char st[96];
-    if (ntasks > 0) {
+    if (njobs > 0) {
         spinner(SCREEN_W - 52, 42, 9, COL_ACCENT);
-        gfx_text_right(FONT_SMALL, SCREEN_W - 70, 32, L("Aggiornamento sorgenti", "Updating sources"), COL_TEXT2, 255);
+        gfx_text_right(FONT_SMALL, SCREEN_W - 70, 32, L("Caricamento sorgenti", "Loading sources"), COL_TEXT2, 255);
     } else {
         str_printf(st, sizeof(st), "%d %s · %d %s", sources_enabled_count(),
                    sources_enabled_count() == 1 ? L("sorgente", "source") : L("sorgenti", "sources"),
@@ -484,6 +585,26 @@ static void open_details(const result_t *r)
     sel_detail = 0;
     scroll_detail = 0;
     overlay = OV_DETAILS;
+    detail_gen = sources_generation();
+    detail_dest = usb_present(g_settings.dest) ? g_settings.dest : 0;
+}
+
+/* descrizione breve della destinazione */
+static void dest_label(int dest, char *out, size_t n)
+{
+    if (dest <= 0) str_printf(out, n, "HDD · %s", g_settings.pkg_mode == 0 ? L("installazione automatica", "automatic install")
+                                                                            : L("Package Manager", "Package Manager"));
+    else str_printf(out, n, "%s%s", dest_name(dest), usb_present(dest) ? "" : L(" (scollegata)", " (unplugged)"));
+}
+
+/* passa alla destinazione successiva tra HDD e chiavette collegate */
+static int next_dest(int dest)
+{
+    for (int i = 1; i <= 9; i++) {
+        int d = (dest + i) % 9;
+        if (usb_present(d)) return d;
+    }
+    return 0;
 }
 
 static void search_done(const char *text)
@@ -503,7 +624,7 @@ static void add_source_done(const char *text)
         return;
     }
     ui_toast(L("Download del catalogo…", "Downloading catalog…"), COL_ACCENT);
-    start_source_download(url, -1);
+    start_source_download(url, NULL);
 }
 
 static void search_input(void)
@@ -608,10 +729,12 @@ static int queue_pkg(const title_t *t, const pkg_entry_t *p, int quiet)
     r.sha256 = p->sha256;
     r.password = p->password;
     r.size = p->size;
+    r.dest = detail_dest;
     if (!queue_add(&r)) { ui_toast(L("Coda piena", "Queue is full"), COL_ERR); return 0; }
+    force_redraw = 1;
     if (!quiet) {
         char m[200];
-        str_printf(m, sizeof(m), "%s: %s", L("Aggiunto alla coda", "Added to queue"), pkg_kind_label(p->kind));
+        str_printf(m, sizeof(m), "%s: %s → %s", L("Aggiunto alla coda", "Added to queue"), pkg_kind_label(p->kind), dest_name(detail_dest));
         ui_toast(m, COL_OK);
     }
     return 1;
@@ -629,6 +752,7 @@ static void details_input(void)
         str_printf(m, sizeof(m), "%d %s", n, L("pacchetti aggiunti alla coda (base › aggiornamenti › DLC)", "packages queued (base › updates › DLC)"));
         ui_toast(m, n ? COL_OK : COL_WARN);
     }
+    if (btn(BTN_TRIANGLE)) detail_dest = next_dest(detail_dest);
     if (btn(BTN_R2)) { overlay = OV_NONE; tab = TAB_DOWNLOADS; }
 }
 
@@ -648,6 +772,13 @@ static void draw_details(void)
         chip(cx, 152, tmp, COL_OK, 0x1E3328);
         cx += chip_w(tmp) + 8;
     }
+    /* destinazione dei download, a destra */
+    char dl[96], dtxt[128];
+    dest_label(detail_dest, dl, sizeof(dl));
+    str_printf(dtxt, sizeof(dtxt), "%s: %s", L("Destinazione", "Destination"), dl);
+    int dw = chip_w(dtxt);
+    chip(x + w - dw - 34, 152, dtxt, COL_ACCENT, 0x1D2A3F);
+    draw_glyph_btn(x + w - 26, 164, G_TRIANGLE);
     if (t->desc) gfx_text_wrap(FONT_BODY, x, 188, t->desc, w, 2, COL_TEXT2, 255);
 
     int y = t->desc ? 244 : 196, rh = 76;
@@ -694,7 +825,13 @@ static void refresh_queue_view(void)
     if (!qv) return;
     nqv = queue_snapshot(qv, 256);
     nqv_vis = 0;
-    for (int i = 0; i < nqv; i++) if (filter_match(&qv[i])) qv_index[nqv_vis++] = i;
+    q_active = q_working = 0;
+    for (int i = 0; i < nqv; i++) {
+        qstate_t st = qv[i].state;
+        if (st == Q_QUEUED || st == Q_DOWNLOADING || st == Q_VERIFYING || st == Q_EXTRACTING || st == Q_INSTALLING) q_active++;
+        if (st == Q_DOWNLOADING || st == Q_VERIFYING || st == Q_EXTRACTING || st == Q_INSTALLING) q_working++;
+        if (filter_match(&qv[i])) qv_index[nqv_vis++] = i;
+    }
 }
 
 static void confirm_remove(int choice, void *arg)
@@ -702,6 +839,7 @@ static void confirm_remove(int choice, void *arg)
     if (choice == 0) {
         queue_remove((uint32_t)(uintptr_t)arg);
         ui_toast(L("Rimosso dalla coda", "Removed from queue"), COL_TEXT2);
+        force_redraw = 1;
     }
 }
 
@@ -709,7 +847,6 @@ static void scan_usb(void);
 
 static void downloads_input(void)
 {
-    refresh_queue_view();
     if (btn(BTN_L2)) { dl_filter = (dl_filter + 1) % 3; sel_dl = 0; scroll_dl = 0; refresh_queue_view(); }
     list_nav(&sel_dl, &scroll_dl, nqv_vis, 5, 0);
     if (btn(BTN_TRIANGLE)) { scan_usb(); overlay = OV_USB; return; }
@@ -726,9 +863,9 @@ static void downloads_input(void)
         switch (v->state) {
         case Q_DOWNLOADING: case Q_QUEUED: queue_pause(v->id); break;
         case Q_PAUSED: case Q_ERROR: queue_resume(v->id); break;
-        case Q_READY: case Q_DONE:
+        case Q_READY:
             queue_install(v->id);
-            ui_toast(L("Installazione tramite webMAN MOD…", "Installing through webMAN MOD…"), COL_ACCENT);
+            ui_toast(L("Preparazione dell'installazione automatica…", "Preparing the automatic install…"), COL_ACCENT);
             break;
         default: break;
         }
@@ -754,7 +891,6 @@ static uint32_t state_color(qstate_t s)
 
 static void draw_downloads(void)
 {
-    refresh_queue_view();
     int x = 160, w = SCREEN_W - 320;
     static const char *filters_it[] = { "Tutti", "Attivi", "Attenzione" };
     static const char *filters_en[] = { "All", "Active", "Attention" };
@@ -767,11 +903,17 @@ static void draw_downloads(void)
         fx += fw_ + 28;
     }
     draw_glyph_btn(fx, 116, G_L2);
-    if (free_hdd) {
-        char fs[64], s[32];
-        format_size(free_hdd, s, sizeof(s));
-        str_printf(fs, sizeof(fs), "HDD: %s %s", s, L("liberi", "free"));
-        gfx_text_right(FONT_SMALL, x + w, 108, fs, COL_TEXT2, 255);
+    char fs[160], s1[32];
+    if (info_pending > 0) {
+        str_printf(fs, sizeof(fs), "\xE2\x98\x85 %d %s", info_pending,
+                   info_pending == 1 ? L("pacchetto da installare all'uscita", "package to install on exit")
+                                     : L("pacchetti da installare all'uscita", "packages to install on exit"));
+        gfx_text_right(FONT_SMALL, x + w, 100, fs, COL_OK, 255);
+    }
+    if (info_free_hdd) {
+        format_size(info_free_hdd, s1, sizeof(s1));
+        str_printf(fs, sizeof(fs), "HDD: %s %s", s1, L("liberi", "free"));
+        gfx_text_right(FONT_SMALL, x + w, info_pending > 0 ? 120 : 108, fs, COL_TEXT2, 255);
     }
     if (nqv_vis == 0) {
         empty_state(dl_filter ? L("Niente da mostrare qui", "Nothing to show here") : L("Nessun download", "No downloads"),
@@ -787,13 +929,14 @@ static void draw_downloads(void)
         card(x, y, w, rh - 10, s);
         gfx_text_fit(FONT_MEDIUM, x + 22, y + 8, v->title, w - 360, COL_TEXT, 255);
         char sub[256];
-        str_printf(sub, sizeof(sub), "%s%s%s%s%s", v->title_id[0] ? v->title_id : "", v->title_id[0] ? "  ·  " : "",
-                   pkg_kind_label(v->kind), v->label[0] ? "  ·  " : "", v->label);
+        str_printf(sub, sizeof(sub), "%s%s%s%s%s  ·  → %s", v->title_id[0] ? v->title_id : "", v->title_id[0] ? "  ·  " : "",
+                   pkg_kind_label(v->kind), v->label[0] ? "  ·  " : "", v->label, v->local ? "HDD" : dest_name(v->dest));
         gfx_text_fit(FONT_SMALL, x + 22, y + 37, sub, w - 380, COL_TEXT2, 255);
 
         /* stato a destra */
         char st[64];
         if (v->state == Q_DOWNLOADING && v->parts > 1) str_printf(st, sizeof(st), "%s %d/%d", queue_state_label(v->state), v->part, v->parts);
+        else if (v->state == Q_DONE && v->install_on_exit) str_copy(st, L("Installazione all'uscita", "Installs on exit"), sizeof(st));
         else str_copy(st, queue_state_label(v->state), sizeof(st));
         gfx_text_right(FONT_BODY, x + w - 22, y + 10, st, state_color(v->state), 255);
 
@@ -804,15 +947,14 @@ static void draw_downloads(void)
             gfx_text_fit(FONT_SMALL, x + 22, y + 60, v->note, w - 44, COL_OK, 255);
         } else {
             double frac = v->total ? (double)v->done / (double)v->total : 0;
-            if (v->state == Q_EXTRACTING && v->total == 0) frac = 0;
             progress_bar(x + 22, y + 62, w - 380, 6, frac, state_color(v->state));
             char info[160] = "", a[32], b[32], sp[32], eta[32];
-            if (v->state == Q_EXTRACTING) {
+            if (v->state == Q_EXTRACTING && !v->total) {
                 str_printf(info, sizeof(info), "%s", v->note);
             } else if (v->total) {
                 format_size(v->done, a, sizeof(a));
                 format_size(v->total, b, sizeof(b));
-                if (v->state == Q_DOWNLOADING && v->speed > 1) {
+                if ((v->state == Q_DOWNLOADING || v->state == Q_INSTALLING) && v->speed > 1) {
                     format_speed(v->speed, sp, sizeof(sp));
                     format_eta(v->eta, eta, sizeof(eta));
                     str_printf(info, sizeof(info), "%s / %s  ·  %s  ·  %s", a, b, sp, eta);
@@ -822,9 +964,16 @@ static void draw_downloads(void)
             } else if (v->done) {
                 format_size(v->done, a, sizeof(a));
                 str_copy(info, a, sizeof(info));
+            } else if (v->state == Q_QUEUED && v->note[0]) {
+                str_copy(info, v->note, sizeof(info));
             }
             gfx_text_fit(FONT_SMALL, x + w - 340, y + 55, info, 320, COL_TEXT2, 255);
             if (active && v->state != Q_DOWNLOADING) spinner(x + w - 360 - 20, y + 65, 6, COL_ACCENT);
+            if (v->state == Q_DOWNLOADING && v->conns > 1) {
+                char cn[32];
+                str_printf(cn, sizeof(cn), "%d %s", v->conns, L("conn.", "conn."));
+                gfx_text_right(FONT_SMALL, x + w - 22, y + 37, cn, COL_TEXT3, 255);
+            }
         }
         y += rh;
     }
@@ -833,30 +982,37 @@ static void draw_downloads(void)
 
 /* ---------------- USB ---------------- */
 
-typedef struct { int dev; int depth; char dir[512]; } usb_scan_t;
+#define USB_MAX 300
+typedef struct { usb_file_t *list; int n; int dev; int depth; char dir[512]; } usb_scan_t;
+static usb_file_t *usb_new;
+static int nusb_new;
+static volatile int usb_scan_state; /* 0 fermo, 1 in corso, 2 pronto */
 static void usb_scan_dir(usb_scan_t *s);
 
 static void usb_cb(const char *name, int is_dir, uint64_t size, void *ctx)
 {
     usb_scan_t *s = ctx;
-    if (name[0] == '.' || nusb >= 200) return;
+    if (name[0] == '.' || s->n >= USB_MAX) return;
     char p[700];
     path_join(p, sizeof(p), s->dir, name);
     if (is_dir) {
-        if (s->depth < 2) {
+        /* la cartella di lavoro di SSPI non è interessante */
+        if (s->depth < 2 && strcmp(name, "staging")) {
             usb_scan_t sub = *s;
             sub.depth++;
             str_copy(sub.dir, p, sizeof(sub.dir));
             usb_scan_dir(&sub);
+            s->n = sub.n;
         }
         return;
     }
     int kind = -1;
     if (str_ends_ci(name, ".pkg")) kind = UF_PKG;
+    else if (str_ends_ci(name, ".iso")) kind = UF_ISO;
     else if (archive_type(name) != ARC_NONE && !archive_is_secondary_volume(name)) kind = UF_ARCHIVE;
     else if (str_ends_ci(name, ".json") || str_ends_ci(name, ".tsv")) kind = UF_CATALOG;
     if (kind < 0) return;
-    usb_file_t *f = &usb_files[nusb++];
+    usb_file_t *f = &s->list[s->n++];
     str_copy(f->path, p, sizeof(f->path));
     str_copy(f->name, name, sizeof(f->name));
     f->size = size;
@@ -866,21 +1022,51 @@ static void usb_cb(const char *name, int is_dir, uint64_t size, void *ctx)
 
 static void usb_scan_dir(usb_scan_t *s) { plat_list_dir(s->dir, usb_cb, s); }
 
+static void usb_scan_thread(void *arg)
+{
+    (void)arg;
+    usb_file_t *list = calloc(USB_MAX, sizeof(usb_file_t));
+    int n = 0;
+    if (list) {
+        for (int d = 0; d < plat_usb_count(); d++) {
+            const char *root = plat_usb_root(d);
+            if (!plat_is_dir(root)) continue;
+            usb_scan_t sc;
+            memset(&sc, 0, sizeof(sc));
+            sc.list = list;
+            sc.n = n;
+            sc.dev = d;
+            str_copy(sc.dir, root, sizeof(sc.dir));
+            usb_scan_dir(&sc);
+            n = sc.n;
+        }
+    }
+    usb_new = list;
+    nusb_new = n;
+    usb_scan_state = 2;
+}
+
 static void scan_usb(void)
 {
-    if (!usb_files) usb_files = calloc(200, sizeof(usb_file_t));
-    if (!usb_files) return;
-    nusb = 0;
-    for (int d = 0; d < plat_usb_count(); d++) {
-        const char *root = plat_usb_root(d);
-        if (!plat_is_dir(root)) continue;
-        usb_scan_t s;
-        s.dev = d;
-        s.depth = 0;
-        str_copy(s.dir, root, sizeof(s.dir));
-        usb_scan_dir(&s);
+    if (usb_scan_state != 0) return;
+    usb_scan_state = 1;
+    if (plat_thread_start(usb_scan_thread, NULL, "sspi_usbscan", 256) != 0) usb_scan_state = 0;
+    force_redraw = 1;
+}
+
+static int poll_usb(void)
+{
+    if (usb_scan_state != 2) return 0;
+    if (usb_new) {
+        free(usb_files);
+        usb_files = usb_new;
+        nusb = nusb_new;
     }
-    sel_usb = scroll_usb = 0;
+    usb_new = NULL;
+    usb_scan_state = 0;
+    sel_usb = CLAMP(sel_usb, 0, MAX(0, nusb - 1));
+    scroll_usb = 0;
+    return 1;
 }
 
 static void usb_input(void)
@@ -891,10 +1077,8 @@ static void usb_input(void)
     if (btn(BTN_OK) && nusb > 0) {
         usb_file_t *f = &usb_files[sel_usb];
         if (f->kind == UF_CATALOG) {
-            char err[256], m[300];
-            int idx = sources_install_file(f->path, "", -1, err, sizeof(err));
-            if (idx >= 0) { str_printf(m, sizeof(m), "%s: %s", L("Sorgente importata", "Source imported"), sources_get(idx)->name); ui_toast(m, COL_OK); }
-            else { str_printf(m, sizeof(m), "%s: %s", L("Catalogo non valido", "Invalid catalog"), err); ui_toast(m, COL_ERR); }
+            start_source_file(f->path);
+            ui_toast(L("Importazione del catalogo…", "Importing the catalog…"), COL_ACCENT);
         } else {
             qrequest_t r;
             memset(&r, 0, sizeof(r));
@@ -902,7 +1086,12 @@ static void usb_input(void)
             r.kind = "file";
             r.label = "USB";
             r.local_path = f->path;
-            if (queue_add(&r)) ui_toast(L("Aggiunto alla coda: verrà copiato e preparato per l'installazione", "Queued: it will be copied and prepared for installation"), COL_OK);
+            r.dest = DEST_HDD;   /* dalla USB verso l'HDD interno */
+            if (queue_add(&r)) {
+                force_redraw = 1;
+                ui_toast(f->kind == UF_PKG ? L("In coda: verrà preparato per l'installazione sull'HDD", "Queued: it will be prepared for install on the HDD")
+                                           : L("In coda: verrà copiato sull'HDD", "Queued: it will be copied to the HDD"), COL_OK);
+            }
         }
     }
 }
@@ -911,9 +1100,14 @@ static void draw_usb(void)
 {
     int x = 160, w = SCREEN_W - 320;
     gfx_text(FONT_LARGE, x, 106, L("Installa dalla USB", "Install from USB"), COL_TEXT, 255);
-    gfx_text(FONT_BODY, x, 148, L("File .pkg, archivi ZIP/RAR/7z e cataloghi (.json/.tsv) su /dev_usb00x (fino a 2 livelli di cartelle).",
-                                  ".pkg files, ZIP/RAR/7z archives and catalogs (.json/.tsv) on /dev_usb00x (up to 2 folder levels)."), COL_TEXT2, 255);
+    gfx_text(FONT_BODY, x, 148, L("File .pkg e .iso, archivi ZIP/RAR/7z e cataloghi (.json/.tsv) su /dev_usb00x, copiati sull'HDD.",
+                                  ".pkg and .iso files, ZIP/RAR/7z archives and catalogs (.json/.tsv) on /dev_usb00x, copied to the HDD."), COL_TEXT2, 255);
+    if (usb_scan_state == 1) spinner(x + w - 12, 120, 9, COL_ACCENT);
     if (!nusb) {
+        if (usb_scan_state == 1) {
+            gfx_text_center(FONT_MEDIUM, SCREEN_W / 2, 330, L("Ricerca dei file…", "Looking for files…"), COL_TEXT2, 255);
+            return;
+        }
         gfx_text_center(FONT_MEDIUM, SCREEN_W / 2, 330, L("Nessun file trovato", "No file found"), COL_TEXT2, 255);
         gfx_text_center(FONT_BODY, SCREEN_W / 2, 370, L("Collega una chiavetta FAT32 e premi △ per aggiornare.", "Plug a FAT32 drive and press △ to rescan."), COL_TEXT3, 255);
         return;
@@ -923,12 +1117,11 @@ static void draw_usb(void)
         usb_file_t *f = &usb_files[i];
         card(x, y, w, rh - 8, i == sel_usb);
         gfx_text_fit(FONT_MEDIUM, x + 22, y + 8, f->name, w - 260, COL_TEXT, 255);
-        char sub[600], s[32];
+        char s[32];
         format_size(f->size, s, sizeof(s));
-        str_printf(sub, sizeof(sub), "%s", f->path);
-        gfx_text_fit(FONT_SMALL, x + 22, y + 37, sub, w - 260, COL_TEXT2, 255);
+        gfx_text_fit(FONT_SMALL, x + 22, y + 37, f->path, w - 260, COL_TEXT2, 255);
         gfx_text_right(FONT_BODY, x + w - 22, y + 10, s, COL_TEXT, 255);
-        const char *k = f->kind == UF_PKG ? "PKG" : f->kind == UF_ARCHIVE ? L("Archivio", "Archive") : L("Catalogo", "Catalog");
+        const char *k = f->kind == UF_PKG ? "PKG" : f->kind == UF_ISO ? "ISO" : f->kind == UF_ARCHIVE ? L("Archivio", "Archive") : L("Catalogo", "Catalog");
         gfx_text_right(FONT_SMALL, x + w - 22, y + 38, k, COL_ACCENT, 255);
         y += rh;
     }
@@ -940,7 +1133,7 @@ static void draw_usb(void)
 static void library_input(void)
 {
     list_nav(&sel_lib, &scroll_lib, library_count(), 6, 0);
-    if (btn(BTN_TRIANGLE)) { library_scan(); ui_toast(L("Libreria aggiornata", "Library refreshed"), COL_TEXT2); }
+    if (btn(BTN_TRIANGLE)) library_scan_async();
     if (btn(BTN_OK) && library_count() > 0) {
         const lib_entry_t *e = library_get(sel_lib);
         str_copy(query, e->title_id, sizeof(query));
@@ -955,7 +1148,12 @@ static void draw_library(void)
     char h[96];
     str_printf(h, sizeof(h), "%d %s /dev_hdd0/game", library_count(), L("contenuti in", "items in"));
     gfx_text(FONT_SMALL, x + 8, 104, h, COL_TEXT3, 255);
+    if (library_busy()) {
+        spinner(x + w - 12, 112, 8, COL_ACCENT);
+        gfx_text_right(FONT_SMALL, x + w - 30, 104, L("Aggiornamento…", "Refreshing…"), COL_TEXT2, 255);
+    }
     if (!library_count()) {
+        if (library_busy()) return;
         empty_state(L("Nessun contenuto trovato", "Nothing found"), L("Premi △ per analizzare di nuovo l'HDD.", "Press △ to scan the HDD again."));
         return;
     }
@@ -1000,7 +1198,7 @@ static void sources_input(void)
     if (sel_src > 0) {
         source_t *s = sources_get(sel_src - 1);
         if (btn(BTN_TRIANGLE) && s) {
-            if (s->url[0]) { start_source_download(s->url, sel_src - 1); ui_toast(L("Aggiornamento…", "Refreshing…"), COL_ACCENT); }
+            if (s->url[0]) { start_source_download(s->url, s->id); ui_toast(L("Aggiornamento…", "Refreshing…"), COL_ACCENT); }
             else ui_toast(L("Sorgente importata da file: reimportala dalla USB", "Source imported from file: import it again from USB"), COL_WARN);
         }
         if (btn(BTN_SQUARE) && s) {
@@ -1050,7 +1248,7 @@ static void draw_sources(void)
 
 /* ---------------- scheda Impostazioni ---------------- */
 
-enum { S_LANG, S_STAGING, S_WEBMAN, S_TLS, S_DELARC, S_PHONE, S_SOURCES, S_ADDSRC, S_CLEAR, S_TOKEN, S_ABOUT, S_EXIT, S_COUNT };
+enum { S_LANG, S_STAGING, S_DEST, S_PKGMODE, S_CONNS, S_TLS, S_DELARC, S_PHONE, S_SOURCES, S_ADDSRC, S_CLEAR, S_TOKEN, S_ABOUT, S_EXIT, S_COUNT };
 
 static void confirm_exit(int choice, void *arg)
 {
@@ -1078,7 +1276,13 @@ static void settings_change(int dir)
         g_settings.staging = (g_settings.staging + dir + n) % n;
         break;
     }
-    case S_WEBMAN: g_settings.webman_install = !g_settings.webman_install; break;
+    case S_DEST: {
+        int n = plat_usb_count() + 1;
+        g_settings.dest = (g_settings.dest + dir + n) % n;
+        break;
+    }
+    case S_PKGMODE: g_settings.pkg_mode = !g_settings.pkg_mode; break;
+    case S_CONNS: g_settings.conns = (g_settings.conns - 1 + dir + 8) % 8 + 1; break;
     case S_TLS: g_settings.verify_tls = !g_settings.verify_tls; break;
     case S_DELARC: g_settings.delete_archives = !g_settings.delete_archives; break;
     case S_PHONE:
@@ -1108,31 +1312,35 @@ static void settings_input(void)
             ui_toast(L("Nuovo codice: riapri la pagina sul telefono", "New code: reopen the page on your phone"), COL_OK);
             break;
         case S_ABOUT: overlay = OV_ABOUT; break;
-        case S_EXIT:
-            dialog_open(L("Esci da SSPI", "Quit SSPI"),
-                        queue_active_count() ? L("Ci sono download attivi: verranno messi in pausa e ripresi al prossimo avvio.",
-                                                 "Downloads are running: they will pause and resume next time.")
-                                             : L("Tornare all'XMB?", "Return to the XMB?"),
-                        L("Esci", "Quit"), L("Annulla", "Cancel"), confirm_exit, NULL);
+        case S_EXIT: {
+            static char msg[400];
+            msg[0] = 0;
+            if (q_active) str_cat(msg, L("I download attivi verranno messi in pausa e ripresi al prossimo avvio. ",
+                                         "Running downloads will pause and resume next time. "), sizeof(msg));
+            if (info_pending > 0) {
+                char m[160];
+                str_printf(m, sizeof(m), L("L'XMB installerà %d pacchetti in coda.", "The XMB will install %d queued packages."), info_pending);
+                str_cat(msg, m, sizeof(msg));
+            }
+            if (!msg[0]) str_copy(msg, L("Tornare all'XMB?", "Return to the XMB?"), sizeof(msg));
+            dialog_open(L("Esci da SSPI", "Quit SSPI"), msg, L("Esci", "Quit"), L("Annulla", "Cancel"), confirm_exit, NULL);
             break;
+        }
         default: settings_change(1);
         }
     }
 }
 
-static void staging_label(char *out, size_t n)
+static void device_label(int dev, char *out, size_t n)
 {
-    if (g_settings.staging == 0) str_copy(out, L("HDD interno", "Internal HDD"), n);
-    else {
-        const char *root = plat_usb_root(g_settings.staging - 1);
-        str_printf(out, n, "USB %s%s", root + 5, plat_is_dir(root) ? "" : L(" (scollegata)", " (unplugged)"));
-    }
+    if (dev <= 0) str_copy(out, L("HDD interno", "Internal HDD"), n);
+    else str_printf(out, n, "%s%s", dest_name(dev), usb_present(dev) ? "" : L(" (scollegata)", " (unplugged)"));
 }
 
 static void draw_settings(void)
 {
     int x = 120, w = 640;
-    int y = 104, rh = 42;
+    int y = 100, rh = 38;
     for (int i = 0; i < S_COUNT; i++) {
         int s = i == sel_set;
         if (s) {
@@ -1143,8 +1351,10 @@ static void draw_settings(void)
         char val[96] = "";
         switch (i) {
         case S_LANG: label = L("Lingua", "Language"); str_copy(val, g_settings.lang ? "English" : "Italiano", sizeof(val)); break;
-        case S_STAGING: label = L("Area di lavoro (download/estrazione)", "Staging location"); staging_label(val, sizeof(val)); break;
-        case S_WEBMAN: label = L("Installa subito con webMAN MOD", "Install right away with webMAN MOD"); str_copy(val, g_settings.webman_install ? L("Sì", "On") : L("No", "Off"), sizeof(val)); break;
+        case S_STAGING: label = L("Scarica in (area di lavoro)", "Download to (staging)"); device_label(g_settings.staging, val, sizeof(val)); break;
+        case S_DEST: label = L("Installa / salva in", "Install / save to"); device_label(g_settings.dest, val, sizeof(val)); break;
+        case S_PKGMODE: label = L("Pacchetti .pkg sull'HDD", ".pkg packages on the HDD"); str_copy(val, g_settings.pkg_mode == 0 ? L("Installazione automatica", "Automatic install") : "Package Manager", sizeof(val)); break;
+        case S_CONNS: label = L("Connessioni per download", "Connections per download"); str_printf(val, sizeof(val), "%d", g_settings.conns); break;
         case S_TLS: label = L("Verifica certificati HTTPS", "Verify HTTPS certificates"); str_copy(val, g_settings.verify_tls ? L("Sì", "On") : L("No", "Off"), sizeof(val)); break;
         case S_DELARC: label = L("Elimina archivi dopo l'estrazione", "Delete archives after extraction"); str_copy(val, g_settings.delete_archives ? L("Sì", "On") : L("No", "Off"), sizeof(val)); break;
         case S_PHONE: label = L("Pagina per il telefono", "Phone page"); str_copy(val, g_settings.phone_enabled ? (pair_running() ? L("Attiva", "On") : L("Avvio…", "Starting…")) : L("Disattivata", "Off"), sizeof(val)); break;
@@ -1155,10 +1365,26 @@ static void draw_settings(void)
         case S_ABOUT: label = L("Informazioni", "About"); str_copy(val, "›", sizeof(val)); break;
         case S_EXIT: label = L("Esci da SSPI", "Quit SSPI"); break;
         }
-        gfx_text(FONT_BODY, x + 18, y + 8, label, COL_TEXT, 255);
-        if (val[0]) gfx_text_right(FONT_BODY, x + w - 18, y + 8, val, s ? COL_TEXT : COL_TEXT2, 255);
+        gfx_text(FONT_BODY, x + 18, y + 6, label, COL_TEXT, 255);
+        if (val[0]) gfx_text_right(FONT_BODY, x + w - 18, y + 6, val, s ? COL_TEXT : COL_TEXT2, 255);
         y += rh;
     }
+
+    /* spiegazione della voce selezionata */
+    const char *help = "";
+    switch (sel_set) {
+    case S_STAGING: help = L("Dove scaricare ed estrarre. Su USB FAT32 i file oltre 4 GB vengono scaricati sull'HDD.",
+                             "Where to download and extract. On FAT32 USB, files over 4 GB go to the HDD."); break;
+    case S_DEST: help = L("HDD: .pkg installati dal sistema. USB: .pkg pronti per Package Manager, giochi in GAMES, ISO in PS3ISO.",
+                          "HDD: .pkg installed by the system. USB: .pkg ready for Package Manager, games in GAMES, ISOs in PS3ISO."); break;
+    case S_PKGMODE: help = L("Automatica: il PS3 installa i .pkg quando torni all'XMB. Package Manager: li installi tu.",
+                             "Automatic: the PS3 installs the .pkg files when you go back to the XMB. Package Manager: you install them."); break;
+    case S_CONNS: help = L("Più connessioni = download più veloci, se il server lo permette. Consigliato: 4.",
+                           "More connections = faster downloads, if the server allows it. Recommended: 4."); break;
+    case S_TLS: help = L("Disattiva solo se un server dà errori di certificato.", "Turn off only if a server gives certificate errors."); break;
+    default: break;
+    }
+    if (help[0]) gfx_text_fit(FONT_SMALL, x + 4, y + 2, help, SCREEN_W - x - 60, COL_TEXT3, 255);
 
     /* pannello destro: telefono */
     int px = 800, pw = 360, py = 104;
@@ -1205,7 +1431,7 @@ static void draw_about(void)
     int y = 320;
     str_printf(line, sizeof(line), "%s: %s", L("Firmware", "Firmware"), fw[0] ? fw : "?");
     gfx_text(FONT_BODY, x, y, line, COL_TEXT2, 255); y += 32;
-    format_size(free_hdd, s, sizeof(s));
+    format_size(info_free_hdd, s, sizeof(s));
     str_printf(line, sizeof(line), "%s: %s", L("Spazio libero HDD", "Free HDD space"), s);
     gfx_text(FONT_BODY, x, y, line, COL_TEXT2, 255); y += 32;
     str_printf(line, sizeof(line), "%s: %s", L("Dati dell'app", "App data"), plat_data_dir());
@@ -1363,21 +1589,32 @@ static void draw_toasts(void)
 
 void ui_init(void)
 {
+    plat_mutex_init(&job_lock);
     plat_firmware(fw, sizeof(fw));
-    library_scan();
-    free_hdd = plat_free_space(plat_packages_dir());
-    free_checked = plat_ticks_ms();
-    if (sources_count() == 0) tab = TAB_SEARCH;
+    library_scan_async();
+    plat_thread_start(job_thread, NULL, "sspi_catalogs", 512);
+    plat_thread_start(info_thread, NULL, "sspi_info", 128);
+    /* i cataloghi si caricano in background: l'interfaccia è subito utilizzabile */
+    for (int i = 0; i < sources_count(); i++) start_source_load(i);
 }
 
 void ui_shutdown(void)
 {
+    bg_quit = 1;
+    for (int i = 0; i < 40; i++) {
+        int busy = 0;
+        for (int k = 0; k < njobs; k++) if (jobs[k]->started && !jobs[k]->done) busy = 1;
+        if (!busy) break;
+        plat_sleep_ms(50);
+    }
     free(results);
     results = NULL;
     free(qv);
     qv = NULL;
     free(usb_files);
     usb_files = NULL;
+    free(bg_cache);
+    bg_cache = NULL;
 }
 
 static void compute_pressed(uint32_t held)
@@ -1394,13 +1631,33 @@ static void compute_pressed(uint32_t held)
     prev_held = held;
 }
 
-void ui_frame(uint32_t held)
+/* sfondo sfumato calcolato una volta sola e poi copiato */
+static void draw_background(void)
+{
+    fb_t *fb = gfx_target();
+    size_t bytes = (size_t)fb->w * (size_t)fb->h * 4;
+    if (bg_cache) { memcpy(fb->px, bg_cache, bytes); return; }
+    gfx_vgrad(0, 0, fb->w, fb->h, COL_BG_TOP, COL_BG_BOTTOM);
+    bg_cache = malloc(bytes);
+    if (bg_cache) memcpy(bg_cache, fb->px, bytes);
+}
+
+/* Elabora input ed eventi; disegna solo quando serve. Restituisce 1 se il fotogramma è nuovo. */
+int ui_frame(uint32_t held)
 {
     now_ms = plat_ticks_ms();
-    frame_no++;
     compute_pressed(held);
-    poll_tasks();
-    if (now_ms - free_checked > 5000) { free_hdd = plat_free_space(plat_packages_dir()); free_checked = now_ms; }
+    int changed = poll_jobs();
+    changed |= library_poll();
+    changed |= poll_usb();
+    /* i cataloghi sono cambiati mentre si guardano i dettagli: i dati vecchi non valgono più */
+    if (overlay == OV_DETAILS && detail_gen != sources_generation()) {
+        overlay = OV_NONE;
+        changed = 1;
+    }
+    int need = pressed || changed || force_redraw || now_ms >= next_redraw;
+    if (!need) return 0;
+    refresh_queue_view();
 
     /* ingresso */
     if (dlg.open) dialog_input();
@@ -1413,7 +1670,7 @@ void ui_frame(uint32_t held)
         int old_tab = tab;
         if (btn(BTN_L1)) { tab = (tab + TAB_COUNT - 1) % TAB_COUNT; pressed = 0; }
         if (btn(BTN_R1)) { tab = (tab + 1) % TAB_COUNT; pressed = 0; }
-        if (tab != old_tab && tab == TAB_LIBRARY) library_scan();
+        if (tab != old_tab && tab == TAB_LIBRARY) library_scan_async();
         if (btn(BTN_R2) && tab == TAB_SEARCH) { tab = TAB_DOWNLOADS; pressed = 0; }
         switch (tab) {
         case TAB_SEARCH: search_input(); break;
@@ -1422,12 +1679,15 @@ void ui_frame(uint32_t held)
         case TAB_SETTINGS: settings_input(); break;
         }
     }
+    if (pressed) refresh_queue_view();
+    force_redraw = 0;
+    frame_no++;
 
     /* disegno */
-    gfx_vgrad(0, 0, SCREEN_W, SCREEN_H, COL_BG_TOP, COL_BG_BOTTOM);
+    draw_background();
     draw_topbar();
     const char *screen = tab_name(tab);
-    hint_t h[6];
+    hint_t h[7];
     int nh = 0;
 #define HINT(g, l) do { h[nh].glyph = (g); h[nh].label = (l); nh++; } while (0)
     gfx_clip(0, 86, SCREEN_W, SCREEN_H - 86 - 66);
@@ -1436,6 +1696,7 @@ void ui_frame(uint32_t held)
         draw_details();
         screen = L("Dettagli", "Details");
         HINT(G_CROSS, L("Scarica", "Download")); HINT(G_SQUARE, L("Scarica tutto", "Download all"));
+        HINT(G_TRIANGLE, L("Destinazione", "Destination"));
         HINT(G_R2, L("Download", "Downloads")); HINT(G_CIRCLE, L("Indietro", "Back"));
         break;
     case OV_SOURCES:
@@ -1472,7 +1733,8 @@ void ui_frame(uint32_t held)
                 act = (s == Q_DOWNLOADING || s == Q_QUEUED) ? L("Pausa", "Pause")
                     : (s == Q_PAUSED) ? L("Riprendi", "Resume")
                     : (s == Q_ERROR) ? L("Riprova", "Retry")
-                    : (s == Q_READY || s == Q_DONE) ? L("Installa", "Install") : L("Attendi", "Wait");
+                    : (s == Q_READY) ? L("Installa all'uscita", "Install on exit")
+                    : (s == Q_DONE) ? L("Completato", "Done") : L("Attendi", "Wait");
             }
             HINT(G_CROSS, act); HINT(G_SQUARE, L("Rimuovi", "Remove")); HINT(G_TRIANGLE, "USB");
             HINT(G_SELECT, L("Pausa tutto", "Pause all")); HINT(G_START, L("Pulisci", "Clear"));
@@ -1487,7 +1749,7 @@ void ui_frame(uint32_t held)
             HINT(G_CROSS, L("Seleziona", "Select")); HINT(G_DPAD, L("Cambia", "Change"));
             break;
         }
-        if (overlay == OV_NONE) { HINT(G_L1, ""); h[nh - 1].glyph = G_L1; h[nh - 1].label = L("Schede", "Tabs"); }
+        if (overlay == OV_NONE) HINT(G_L1, L("Schede", "Tabs"));
         break;
     }
     gfx_noclip();
@@ -1496,8 +1758,7 @@ void ui_frame(uint32_t held)
         nh = 0;
         screen = L("Tastiera", "Keyboard");
         HINT(G_CROSS, L("Scrivi", "Type")); HINT(G_SQUARE, L("Cancella", "Delete")); HINT(G_TRIANGLE, L("Spazio", "Space"));
-        HINT(G_R2, "Maiusc"); HINT(G_START, "OK"); HINT(G_CIRCLE, L("Annulla", "Cancel"));
-        if (g_lang) h[3].label = "Shift";
+        HINT(G_R2, g_lang ? "Shift" : "Maiusc"); HINT(G_START, "OK"); HINT(G_CIRCLE, L("Annulla", "Cancel"));
     }
     if (dlg.open) {
         draw_dialog();
@@ -1507,4 +1768,17 @@ void ui_frame(uint32_t held)
 #undef HINT
     draw_footer(screen, h, nh);
     draw_toasts();
+
+    /* quando ridisegnare la prossima volta se non succede nulla */
+    uint64_t interval = 1000;
+    if (q_active > 0) interval = 250;
+    if (njobs > 0 || library_busy() || usb_scan_state == 1 || q_working > 0) interval = MIN(interval, 90);
+    if (kb.open) interval = MIN(interval, 250);
+    for (int i = 0; i < ntoasts; i++) {
+        uint64_t left = toasts[i].until > now_ms ? toasts[i].until - now_ms : 0;
+        if (left <= 450) interval = MIN(interval, 50);
+        else interval = MIN(interval, left - 450);
+    }
+    next_redraw = now_ms + MAX(interval, 16);
+    return 1;
 }

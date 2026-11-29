@@ -246,6 +246,12 @@ void plat_request_exit(void) { exit_req = 1; }
 uint64_t plat_ticks_ms(void) { return (uint64_t)sysGetSystemTime() / 1000ULL; }
 void plat_sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
 
+void plat_idle(int ms)
+{
+    sysUtilCheckCallback();
+    usleep((useconds_t)ms * 1000);
+}
+
 /* ---------------- thread ---------------- */
 
 typedef struct { void (*fn)(void *); void *arg; } tstart_t;
@@ -375,6 +381,7 @@ uint64_t plat_free_space(const char *path)
 
 const char *plat_data_dir(void) { return "/dev_hdd0/game/" APP_ID "/USRDIR/userdata"; }
 const char *plat_app_dir(void) { return "/dev_hdd0/game/" APP_ID "/USRDIR"; }
+const char *plat_hdd_root(void) { return "/dev_hdd0"; }
 const char *plat_packages_dir(void) { return "/dev_hdd0/packages"; }
 
 static const char *usb_roots[] = { "/dev_usb000", "/dev_usb001", "/dev_usb002", "/dev_usb003",

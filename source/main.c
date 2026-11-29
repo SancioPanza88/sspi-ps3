@@ -23,7 +23,7 @@ int main(int argc, char **argv)
     plat_mkdirs(plat_data_dir());
     settings_load();
     http_global_init();
-    sources_init();
+    sources_init_registry();  /* i cataloghi vengono letti in background dall'interfaccia */
     queue_init();
     queue_start_worker();
     ui_init();
@@ -38,8 +38,9 @@ int main(int argc, char **argv)
         }
         uint32_t held = plat_buttons();
         gfx_begin(plat_backbuffer());
-        ui_frame(held);
-        plat_present();
+        /* si disegna solo quando qualcosa cambia: la CPU resta libera per i download */
+        if (ui_frame(held)) plat_present();
+        else plat_idle(16);
     }
 
     pair_stop();

@@ -6,7 +6,9 @@
 typedef struct {
     int lang;             /* 0 italiano, 1 inglese */
     int staging;          /* 0 = HDD interno, 1..8 = /dev_usb000..007 */
-    int webman_install;   /* installa automaticamente tramite webMAN MOD, se presente */
+    int dest;             /* destinazione: 0 = HDD interno, 1..8 = /dev_usb000..007 */
+    int pkg_mode;         /* .pkg su HDD: 0 = installazione automatica dall'XMB, 1 = Package Manager */
+    int conns;            /* connessioni parallele per download (1..8) */
     int verify_tls;       /* verifica i certificati HTTPS */
     int delete_archives;  /* elimina gli archivi dopo l'estrazione */
     int keep_awake;       /* (riservato) */

@@ -12,6 +12,9 @@ typedef enum {
 
 #define Q_MAX_PARTS 32
 
+/* Destinazioni: 0 = HDD interno, 1..8 = /dev_usb000..007 */
+#define DEST_HDD 0
+
 /* Richiesta di aggiunta alla coda */
 typedef struct {
     const char *title, *title_id, *kind, *label;
@@ -20,6 +23,7 @@ typedef struct {
     const char *local_path;        /* file locale (USB) al posto dei link */
     const char *file_name, *sha256, *password;
     uint64_t size;
+    int dest;                      /* -1 = impostazione predefinita */
 } qrequest_t;
 
 /* Vista di un elemento per l'interfaccia */
@@ -30,7 +34,8 @@ typedef struct {
     qstate_t state;
     uint64_t done, total;
     double speed;
-    int part, parts, pkg_count, local;
+    int part, parts, pkg_count, local, dest, conns;
+    int install_on_exit;           /* pacchetto in coda di installazione XMB */
     uint32_t eta;
 } qview_t;
 
@@ -41,23 +46,18 @@ void queue_shutdown(void);
 uint32_t queue_add(const qrequest_t *r);
 int queue_count(void);
 int queue_snapshot(qview_t *out, int max);
-int queue_active_count(void);
 
 void queue_pause(uint32_t id);
 void queue_resume(uint32_t id);
 void queue_retry(uint32_t id);
 void queue_remove(uint32_t id);
-void queue_install(uint32_t id);  /* riprova l'installazione via webMAN */
+void queue_install(uint32_t id);  /* prepara l'installazione automatica dall'XMB */
 void queue_clear_finished(void);
 void queue_pause_all(int pause);
 
 const char *queue_state_label(qstate_t s);
 int queue_find_by_url(const char *url);
-
-/* Cartella dove il Package Manager del PS3 cerca i .pkg */
-int install_move_to_packages(const char *src, char *final_path, size_t n, volatile int *cancel,
-                             void (*progress)(uint64_t, uint64_t, void *), void *ctx, char *err, size_t en);
-int webman_available(void);
-int webman_install(const char *pkg_path, char *err, size_t en);
+const char *dest_name(int dest);   /* "HDD", "USB000"... */
+const char *dest_root(int dest);   /* /dev_hdd0, /dev_usb000... */
 
 #endif

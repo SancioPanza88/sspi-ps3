@@ -258,6 +258,7 @@ static void handle_add(int s, const char *body)
     for (int g = 0; g < groups; g++) {
         qrequest_t r;
         memset(&r, 0, sizeof(r));
+        r.dest = -1;
         for (int i = 0; i < n; i++) if (group_of[i] == g && r.nurls < Q_MAX_PARTS) r.urls[r.nurls++] = lines[i];
         if (!r.nurls) continue;
         char name[256];
@@ -270,6 +271,9 @@ static void handle_add(int s, const char *body)
             /* titolo senza .partN.rar */
             char *p = (char *)str_find_ci(name, ".part");
             if (p) *p = 0;
+        } else if (str_ends_ci(name, ".zip") || str_ends_ci(name, ".rar") || str_ends_ci(name, ".7z")) {
+            char *dot = strrchr(name, '.');
+            if (dot && dot != name) *dot = 0;
         }
         if (queue_add(&r)) added++;
     }

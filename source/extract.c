@@ -36,7 +36,7 @@ int archive_is_secondary_volume(const char *name)
 }
 
 /* evita percorsi assoluti o con ".." dentro l'archivio */
-static int safe_member(const char *name)
+__attribute__((unused)) static int safe_member(const char *name)
 {
     if (!name[0] || name[0] == '/' || name[0] == '\\') return 0;
     const char *p = name;
@@ -48,7 +48,7 @@ static int safe_member(const char *name)
     return 1;
 }
 
-static void ensure_parent(const char *path)
+__attribute__((unused)) static void ensure_parent(const char *path)
 {
     char dir[1024];
     str_copy(dir, path, sizeof(dir));

@@ -56,17 +56,19 @@ int sfo_read(const char *path, sfo_info_t *out)
     return rc;
 }
 
+typedef struct { const char *root; lib_entry_t *list; int n; } scan_ctx_t;
+
 static void scan_cb(const char *name, int is_dir, uint64_t size, void *ctx)
 {
-    const char *root = ctx;
+    scan_ctx_t *c = ctx;
     (void)size;
-    if (!is_dir || name[0] == '.' || g_nlib >= LIB_MAX) return;
+    if (!is_dir || name[0] == '.' || c->n >= LIB_MAX) return;
     char dir[512], sfo[600];
-    path_join(dir, sizeof(dir), root, name);
+    path_join(dir, sizeof(dir), c->root, name);
     path_join(sfo, sizeof(sfo), dir, "PARAM.SFO");
     sfo_info_t info;
     if (sfo_read(sfo, &info) != 0) return;
-    lib_entry_t *e = &g_lib[g_nlib++];
+    lib_entry_t *e = &c->list[c->n++];
     memset(e, 0, sizeof(*e));
     str_copy(e->title_id, info.title_id[0] ? info.title_id : name, sizeof(e->title_id));
     str_copy(e->title, info.title[0] ? info.title : name, sizeof(e->title));
@@ -85,11 +87,8 @@ static int cmp_lib(const void *a, const void *b)
     return c ? c : strcmp(x->title_id, y->title_id);
 }
 
-void library_scan(void)
+static int build(lib_entry_t **out)
 {
-    if (!g_lib) g_lib = calloc(LIB_MAX, sizeof(lib_entry_t));
-    if (!g_lib) return;
-    g_nlib = 0;
     char root[512];
 #ifdef SSPI_PS3
     str_copy(root, "/dev_hdd0/game", sizeof(root));
@@ -97,9 +96,57 @@ void library_scan(void)
     const char *hr = getenv("SSPI_ROOT");
     str_printf(root, sizeof(root), "%s/game", hr ? hr : "./host_root");
 #endif
-    plat_list_dir(root, scan_cb, root);
-    qsort(g_lib, (size_t)g_nlib, sizeof(lib_entry_t), cmp_lib);
+    scan_ctx_t c = { root, calloc(LIB_MAX, sizeof(lib_entry_t)), 0 };
+    *out = c.list;
+    if (!c.list) return 0;
+    plat_list_dir(root, scan_cb, &c);
+    qsort(c.list, (size_t)c.n, sizeof(lib_entry_t), cmp_lib);
+    return c.n;
 }
+
+void library_scan(void)
+{
+    lib_entry_t *list;
+    int n = build(&list);
+    if (!list) return;
+    free(g_lib);
+    g_lib = list;
+    g_nlib = n;
+}
+
+/* scansione in background: centinaia di PARAM.SFO non devono bloccare l'interfaccia */
+static lib_entry_t *g_new;
+static int g_nnew;
+static volatile int g_scan_state; /* 0 fermo, 1 in corso, 2 pronto */
+
+static void scan_thread(void *arg)
+{
+    (void)arg;
+    g_nnew = build(&g_new);
+    g_scan_state = 2;
+}
+
+void library_scan_async(void)
+{
+    if (g_scan_state != 0) return;
+    g_scan_state = 1;
+    if (plat_thread_start(scan_thread, NULL, "sspi_library", 256) != 0) g_scan_state = 0;
+}
+
+int library_poll(void)
+{
+    if (g_scan_state != 2) return 0;
+    if (g_new) {
+        free(g_lib);
+        g_lib = g_new;
+        g_nlib = g_nnew;
+    }
+    g_new = NULL;
+    g_scan_state = 0;
+    return 1;
+}
+
+int library_busy(void) { return g_scan_state == 1; }
 
 int library_count(void) { return g_nlib; }
 const lib_entry_t *library_get(int i) { return (i >= 0 && i < g_nlib) ? &g_lib[i] : NULL; }

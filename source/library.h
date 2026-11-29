@@ -18,6 +18,9 @@ int sfo_parse(const unsigned char *data, unsigned len, sfo_info_t *out);
 int sfo_read(const char *path, sfo_info_t *out);
 
 void library_scan(void);
+void library_scan_async(void);   /* aggiorna in background */
+int library_poll(void);          /* dal thread UI: applica il risultato, 1 se cambiato */
+int library_busy(void);
 int library_count(void);
 const lib_entry_t *library_get(int i);
 const lib_entry_t *library_find(const char *title_id);

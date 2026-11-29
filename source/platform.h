@@ -34,6 +34,8 @@ int plat_should_exit(void);
 void plat_request_exit(void);
 uint64_t plat_ticks_ms(void);
 void plat_sleep_ms(int ms);
+/* attesa breve senza disegnare (gestisce comunque gli eventi di sistema) */
+void plat_idle(int ms);
 
 /* Thread e mutex */
 typedef struct { uint64_t handle; } plat_mutex_t;
@@ -58,6 +60,7 @@ uint64_t plat_free_space(const char *path);
 /* Percorsi */
 const char *plat_data_dir(void);      /* dati dell'app (impostazioni, coda, sorgenti) */
 const char *plat_app_dir(void);       /* USRDIR dell'app (file inclusi nel pkg) */
+const char *plat_hdd_root(void);      /* /dev_hdd0 */
 const char *plat_packages_dir(void);  /* dove il Package Manager cerca i .pkg */
 const char *plat_usb_root(int index); /* /dev_usb000 ... */
 int plat_usb_count(void);
