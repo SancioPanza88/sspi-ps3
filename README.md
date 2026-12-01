@@ -133,10 +133,6 @@ SSPI_ROOT=/tmp/sspi SSPI_SCRIPT=script.txt SSPI_SHOTS=/tmp/shots ./host/sspi-hos
 
 `tools/gen_font.py` rigenera l'atlante del font Inter, `tools/gen_images.py` il logo.
 
-## Uso responsabile
-
-SSPI PS3 non contiene né distribuisce giochi o sorgenti: scarica solo ciò che indichi tu. Usalo per homebrew e per
-contenuti che possiedi legalmente.
 
 ## Licenza
 
