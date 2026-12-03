@@ -9,12 +9,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#ifdef SSPI_PS3
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/time.h>
+#else
+/* build di test su PC */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define SHUT_RDWR SD_BOTH
+#define close closesocket
+#endif
 
 static volatile int g_run, g_running;
 static int g_sock = -1;
@@ -392,8 +400,8 @@ static void server(void *arg)
             continue;
         }
         struct timeval tv = { 5, 0 };
-        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
         handle_client(c);
         shutdown(c, SHUT_RDWR);
         close(c);
@@ -411,7 +419,7 @@ void pair_start(void)
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return;
     int one = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;

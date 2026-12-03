@@ -13,9 +13,14 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <sys/time.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#else
+#include <sys/statvfs.h>
 #include <arpa/inet.h>
+#endif
 
 static fb_t back;
 static int presents, idle_frames;
@@ -177,16 +182,25 @@ void plat_mutex_init(plat_mutex_t *m)
 void plat_mutex_lock(plat_mutex_t *m) { pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)m->handle); }
 void plat_mutex_unlock(plat_mutex_t *m) { pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)m->handle); }
 
-int plat_mkdir(const char *path) { return mkdir(path, 0777); }
+static int host_mkdir(const char *path)
+{
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0777);
+#endif
+}
+
+int plat_mkdir(const char *path) { return host_mkdir(path); }
 
 int plat_mkdirs(const char *path)
 {
     char tmp[1024];
     str_copy(tmp, path, sizeof(tmp));
     for (char *p = tmp + 1; *p; p++) {
-        if (*p == '/') { *p = 0; mkdir(tmp, 0777); *p = '/'; }
+        if (*p == '/') { *p = 0; host_mkdir(tmp); *p = '/'; }
     }
-    mkdir(tmp, 0777);
+    host_mkdir(tmp);
     return plat_is_dir(tmp) ? 0 : -1;
 }
 
@@ -217,12 +231,21 @@ int plat_rmdir(const char *path) { return rmdir(path); }
 
 uint64_t plat_free_space(const char *path)
 {
-    struct statvfs s;
     char p[1024];
     str_copy(p, path, sizeof(p));
     while (!plat_exists(p) && strrchr(p, '/')) *strrchr(p, '/') = 0;
+#ifdef _WIN32
+    char win[1024];
+    str_copy(win, p[0] ? p : ".", sizeof(win));
+    for (char *c = win; *c; c++) if (*c == '/') *c = '\\';
+    ULARGE_INTEGER avail;
+    if (!GetDiskFreeSpaceExA(win, &avail, NULL, NULL)) return 0;
+    return (uint64_t)avail.QuadPart;
+#else
+    struct statvfs s;
     if (statvfs(p[0] ? p : ".", &s) != 0) return 0;
     return (uint64_t)s.f_bavail * s.f_frsize;
+#endif
 }
 
 const char *plat_data_dir(void) { return data_dir; }

@@ -193,19 +193,72 @@ void gfx_image(const image_t *img, int x, int y, int alpha)
     }
 }
 
+static inline uint32_t img_px(const image_t *img, int sx, int sy)
+{
+    sx = CLAMP(sx, 0, img->w - 1);
+    sy = CLAMP(sy, 0, img->h - 1);
+    return img->argb[(size_t)sy * img->w + sx];
+}
+
+/* Ridimensiona l'immagine con un vero filtro: quando si riduce si fa la media
+ * pesata dei pixel sorgente coperti (le copertine sono 260x300 mostrate più
+ * piccole: con il pixel più vicino diventavano piene di scalini e sfocate),
+ * quando si ingrandisce si interpola in modo bilineare. */
 void gfx_image_scale(const image_t *img, int x, int y, int w, int h, int alpha)
 {
-    if (!img || !img->argb || img->w <= 0 || img->h <= 0 || w <= 0 || h <= 0) return;
+    if (!img || !img->argb || img->w <= 0 || img->h <= 0 || w <= 0 || h <= 0 || alpha <= 0) return;
+    if (w == img->w && h == img->h) { gfx_image(img, x, y, alpha); return; }
+    float sxr = (float)img->w / (float)w, syr = (float)img->h / (float)h;
+    int shrink = sxr > 1.0f || syr > 1.0f;
     for (int j = 0; j < h; j++) {
         int yy = y + j;
         if (yy < cy0 || yy >= cy1) continue;
-        const uint32_t *row = img->argb + (size_t)(j * img->h / h) * img->w;
+        uint32_t *row = &T->px[yy * T->w];
+        float fy0 = (float)j * syr, fy1 = fy0 + syr;
         for (int i = 0; i < w; i++) {
             int xx = x + i;
             if (xx < cx0 || xx >= cx1) continue;
-            uint32_t s = row[i * img->w / w];
-            int a = (int)(s >> 24) * alpha / 255;
-            if (a) plot(xx, yy, s & 0xFFFFFF, a);
+            float fx0 = (float)i * sxr, fx1 = fx0 + sxr;
+            int r8, g8, b8;
+            if (shrink) {
+                int ix0 = (int)fx0, ix1 = (int)ceilf(fx1);
+                int iy0 = (int)fy0, iy1 = (int)ceilf(fy1);
+                float ar = 0, ag = 0, ab = 0, ws = 0;
+                for (int sy = iy0; sy < iy1; sy++) {
+                    float wy = MIN((float)sy + 1.0f, fy1) - MAX((float)sy, fy0);
+                    if (wy <= 0) continue;
+                    for (int sx = ix0; sx < ix1; sx++) {
+                        float wx = MIN((float)sx + 1.0f, fx1) - MAX((float)sx, fx0);
+                        if (wx <= 0) continue;
+                        float wgt = wx * wy;
+                        uint32_t s = img_px(img, sx, sy);
+                        ar += (float)((s >> 16) & 0xFF) * wgt;
+                        ag += (float)((s >> 8) & 0xFF) * wgt;
+                        ab += (float)(s & 0xFF) * wgt;
+                        ws += wgt;
+                    }
+                }
+                if (ws <= 0) continue;
+                r8 = (int)(ar / ws + 0.5f);
+                g8 = (int)(ag / ws + 0.5f);
+                b8 = (int)(ab / ws + 0.5f);
+            } else {
+                float sx = (fx0 + fx1) * 0.5f - 0.5f, sy = (fy0 + fy1) * 0.5f - 0.5f;
+                int x0 = (int)floorf(sx), y0 = (int)floorf(sy);
+                float fx = sx - (float)x0, fy = sy - (float)y0;
+                uint32_t p00 = img_px(img, x0, y0), p10 = img_px(img, x0 + 1, y0);
+                uint32_t p01 = img_px(img, x0, y0 + 1), p11 = img_px(img, x0 + 1, y0 + 1);
+                float w00 = (1.0f - fx) * (1.0f - fy), w10 = fx * (1.0f - fy);
+                float w01 = (1.0f - fx) * fy, w11 = fx * fy;
+                r8 = (int)(((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 +
+                           ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11 + 0.5f);
+                g8 = (int)(((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 +
+                           ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11 + 0.5f);
+                b8 = (int)((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 +
+                           (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11 + 0.5f);
+            }
+            uint32_t s = 0xFF000000u | ((uint32_t)r8 << 16) | ((uint32_t)g8 << 8) | (uint32_t)b8;
+            row[xx] = blend(row[xx], s, alpha);
         }
     }
 }

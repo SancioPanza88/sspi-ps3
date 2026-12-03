@@ -160,6 +160,11 @@ void queue_init(void)
         if (!it) break;
         it->v.id = (uint32_t)json_num(e, "id", 0);
         it->v.state = (qstate_t)CLAMP((int)json_num(e, "state", 0), 0, Q_ERROR);
+        /* Se l'app è stata chiusa o il PS3 si è spento durante il download, l'elemento
+         * era salvato come "in corso": senza questa conversione restava fermo per sempre
+         * e ri-aggiungendo lo stesso link l'app rispondeva "già in coda". */
+        if (it->v.state == Q_DOWNLOADING || it->v.state == Q_VERIFYING ||
+            it->v.state == Q_EXTRACTING || it->v.state == Q_INSTALLING) it->v.state = Q_QUEUED;
         it->v.done = (uint64_t)json_num(e, "done", 0);
         it->v.total = (uint64_t)json_num(e, "total", 0);
         it->expected = (uint64_t)json_num(e, "expected", 0);
@@ -222,14 +227,16 @@ uint32_t queue_add(const qrequest_t *r)
 
     plat_mutex_lock(&g_lock);
     if (g_n >= MAX_ITEMS) {
-        /* fai spazio togliendo il più vecchio completato */
-        for (int i = 0; i < g_n; i++)
-            if (g_items[i]->v.state == Q_DONE) {
-                free_item(g_items[i]);
+        /* fai spazio togliendo il più vecchio completato (mai quello in corso) */
+        for (int i = 0; i < g_n; i++) {
+            qitem_t *old = g_items[i];
+            if (old->v.state == Q_DONE && old->v.id != g_current) {
+                free_item(old);
                 memmove(&g_items[i], &g_items[i + 1], sizeof(qitem_t *) * (size_t)(g_n - i - 1));
                 g_n--;
                 break;
             }
+        }
     }
     if (g_n >= MAX_ITEMS) { plat_mutex_unlock(&g_lock); free_item(it); return 0; }
     it->v.id = g_next_id++;
@@ -241,11 +248,15 @@ uint32_t queue_add(const qrequest_t *r)
 
 int queue_count(void) { return g_n; }
 
+/* Gli elementi in rimozione restano in memoria finché il thread di lavoro non
+ * cancella i file, ma spariscono subito da questa copia: togliere un download
+ * dall'elenco (o dal telefono) ha effetto immediato. */
 int queue_snapshot(qview_t *out, int max)
 {
     plat_mutex_lock(&g_lock);
-    int n = MIN(max, g_n);
-    for (int i = 0; i < n; i++) out[i] = g_items[i]->v;
+    int n = 0;
+    for (int i = 0; i < g_n && n < max; i++)
+        if (!g_items[i]->remove_requested) out[n++] = g_items[i]->v;
     plat_mutex_unlock(&g_lock);
     return n;
 }
@@ -256,7 +267,8 @@ int queue_find_by_url(const char *url)
     plat_mutex_lock(&g_lock);
     for (int i = 0; i < g_n && !found; i++) {
         qitem_t *it = g_items[i];
-        if (it->v.state == Q_DONE) continue;
+        /* completati e falliti non bloccano un nuovo tentativo */
+        if (it->remove_requested || it->v.state == Q_DONE || it->v.state == Q_ERROR) continue;
         /* confronto esatto riga per riga (un link non deve "contenerne" un altro) */
         size_t ul = strlen(url);
         for (const char *p = it->urls ? it->urls : ""; *p && !found;) {
@@ -336,16 +348,16 @@ void queue_install(uint32_t id)
     plat_mutex_unlock(&g_lock);
 }
 
+/* I completati non vengono liberati qui: il thread di lavoro potrebbe averne
+ * uno appena finito in mano (o l'interfaccia potrebbe starlo mostrando). Si
+ * segnano come rimossi, spariscono dall'elenco e il thread li libera. */
 void queue_clear_finished(void)
 {
     plat_mutex_lock(&g_lock);
-    int o = 0;
     for (int i = 0; i < g_n; i++) {
         qitem_t *it = g_items[i];
-        if (it->v.state == Q_DONE || it->v.state == Q_READY) free_item(it);
-        else g_items[o++] = it;
+        if (it->v.state == Q_DONE || it->v.state == Q_READY) it->remove_requested = 1;
     }
-    g_n = o;
     mark_dirty();
     plat_mutex_unlock(&g_lock);
 }
@@ -397,7 +409,9 @@ static void on_progress(uint64_t done, uint64_t total, void *ctx)
         if (sp_ema > 1 && it->v.total > done) it->v.eta = (uint32_t)((it->v.total - done) / sp_ema);
     }
     plat_mutex_unlock(&g_lock);
-    if (g_dirty && now - g_last_flush > 2000) flush_save(0);
+    /* Nessun salvataggio da qui: questo callback lo chiama curl dentro il
+     * trasferimento e scrivere queue.json lo rallenterebbe. Ci pensa il ciclo
+     * del thread di lavoro (flush_save) quando la rete è libera. */
 }
 
 static void on_extract(uint64_t done, uint64_t total, const char *cur, void *ctx)
@@ -945,8 +959,11 @@ void queue_start_worker(void)
 
 void queue_shutdown(void)
 {
+    /* salva subito lo stato (gli elementi in corso tornano in coda) e non far
+     * aspettare l'uscita all'XMB: al massimo mezzo secondo per il thread */
+    flush_save(1);
     g_quit = 1;
     g_cancel = 1;
-    for (int i = 0; i < 120 && !g_worker_done; i++) plat_sleep_ms(50);
+    for (int i = 0; i < 10 && !g_worker_done; i++) plat_sleep_ms(50);
     flush_save(1);
 }

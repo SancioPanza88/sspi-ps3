@@ -74,13 +74,17 @@ On Japanese consoles (Circle = confirm) ✕ and ○ are swapped automatically.
 - **Sources**: JSON catalogs (`sspi-ps3-catalog-v1`) or TSV files with direct links, refreshable with one button.
 - **Search** with the same logic as SSPI PS4: exact Title ID, title, all words, Roman numerals (*II* = *2*),
   region variant grouping and a region filter.
-- **Fast downloads**: up to 8 parallel connections (default 8), 4 MB chunks written in order, larger TCP and
-  curl buffers, TCP keep-alive and 8 retries per chunk; if the server does not support partial requests SSPI
-  automatically falls back to a single connection.
+- **Fast downloads**: up to 8 parallel connections (default 8), 2 MB chunks written in order, larger TCP and
+  curl buffers, TCP keep-alive and 8 retries per chunk; if the server does not support partial requests (or the
+  parallel request fails for any other reason) SSPI automatically continues from the data already received with a
+  single connection, so a download never stays stuck at 0%.
 - **Cover art**: the details screen shows the cover from the catalog (`cover` field). Covers are downloaded in
-  a background thread, cached on the HDD (`userdata/covers`) and never block the interface.
+  a background thread, cached on the HDD (`userdata/covers`) and never block the interface; they are resized with
+  a smoothing filter (weighted average when shrinking), so they stay crisp instead of looking blurred or jagged.
 - **Download queue** with **resume** after pause, error or app restart (without losing received data), speed,
-  ETA and free-space checks.
+  ETA and free-space checks. Pause, remove and the server check take effect immediately (even while SSPI is
+  still connecting), and a download left in progress when the console is turned off resumes by itself at the
+  next start. Quitting to the XMB saves the queue and takes at most half a second.
 - **SHA-256 verification** when the catalog provides it.
 - **Archives**: ZIP, RAR (including multi-part `.partN.rar` and password-protected) and 7z; contained `.pkg`
   files are extracted and prepared.

@@ -7,12 +7,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef SSPI_PS3
 #include <sys/types.h>
 #include <sys/socket.h>
+#else
+#include <winsock2.h> /* build di test su PC */
+#endif
 #include <curl/curl.h>
 
+#ifndef SSPI_VERSION
+#define SSPI_VERSION "1.0.0"
+#endif
+
 #define USER_AGENT "SSPI-PS3/" SSPI_VERSION " (PlayStation 3)"
-#define CHUNK_SIZE (4u * 1024u * 1024u)
+/* blocchi più piccoli = meno memoria sul PS3, stesso numero di connessioni */
+#define CHUNK_SIZE (2u * 1024u * 1024u)
 #define MAX_CONNS 8
 
 void http_global_init(void)
@@ -28,7 +37,7 @@ static int sockopt_cb(void *clientp, curl_socket_t fd, curlsocktype purpose)
     if (purpose == CURLSOCKTYPE_IPCXN) {
         int sizes[] = { 1024 * 1024, 512 * 1024, 256 * 1024 };
         for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
-            if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sizes[i], sizeof(sizes[i])) == 0) break;
+            if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, (const char *)&sizes[i], sizeof(sizes[i])) == 0) break;
     }
     return CURL_SOCKOPT_OK;
 }
@@ -256,6 +265,8 @@ typedef struct {
     int ranges, html, got_status;
     CURL *h;
     int aborted;
+    volatile int *cancel;
+    int canceled;
 } probe_t;
 
 static size_t probe_header(char *buf, size_t size, size_t nitems, void *ud)
@@ -290,10 +301,21 @@ static size_t probe_body(char *ptr, size_t size, size_t nmemb, void *ud)
     return 0;
 }
 
-static int probe_url(const char *url, probe_t *p, char *err, size_t en)
+/* l'analisi del collegamento non deve mai bloccare la coda: pausa, rimozione o
+ * uscita dall'app interrompono subito anche questa richiesta */
+static int probe_progress(void *ud, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow)
+{
+    probe_t *p = ud;
+    (void)dltotal; (void)dlnow; (void)ultotal; (void)ulnow;
+    if (p->cancel && *p->cancel) { p->canceled = 1; return 1; }
+    return 0;
+}
+
+static int probe_url(const char *url, probe_t *p, volatile int *cancel, char *err, size_t en)
 {
     char errbuf[CURL_ERROR_SIZE] = { 0 };
     memset(p, 0, sizeof(*p));
+    p->cancel = cancel;
     CURL *c = curl_easy_init();
     if (!c) { str_copy(err, "curl init", en); return HTTP_ERR_NETWORK; }
     apply_common(c, url);
@@ -303,7 +325,11 @@ static int probe_url(const char *url, probe_t *p, char *err, size_t en)
     curl_easy_setopt(c, CURLOPT_HEADERDATA, p);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, probe_body);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, p);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, probe_progress);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, p);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 25L);
     CURLcode rc = curl_easy_perform(c);
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
@@ -312,6 +338,7 @@ static int probe_url(const char *url, probe_t *p, char *err, size_t en)
     str_copy(p->eff, eff && eff[0] ? eff : url, sizeof(p->eff));
     curl_easy_cleanup(c);
     p->status = status;
+    if (p->canceled || (cancel && *cancel)) return HTTP_ERR_CANCELED;
     if (p->aborted || (rc == CURLE_OK && status < 400)) return HTTP_OK;
     describe_error(rc, status, errbuf, err, en);
     return status >= 400 ? HTTP_ERR_STATUS : HTTP_ERR_NETWORK;
@@ -375,7 +402,7 @@ int http_download_parallel(const char *url, const char *dest, uint64_t resume_fr
                            const http_opts_t *o, uint64_t *total_out, char *err, size_t en)
 {
     probe_t pr;
-    int rc = probe_url(url, &pr, err, en);
+    int rc = probe_url(url, &pr, o ? o->cancel : NULL, err, en);
     if (rc != HTTP_OK) return rc;
     if (pr.html && o && o->reject_html) {
         str_copy(err, L("Il link apre una pagina web, non un file. Serve un link diretto al .pkg o all'archivio.",
@@ -483,7 +510,8 @@ int http_download_parallel(const char *url, const char *dest, uint64_t resume_fr
             if ((st == 403 || st == 410) && !reprobed) {
                 probe_t p2;
                 char e2[128];
-                if (probe_url(url, &p2, e2, sizeof(e2)) == HTTP_OK && p2.ranges) str_copy(url_now, p2.eff, sizeof(url_now));
+                if (probe_url(url, &p2, o ? o->cancel : NULL, e2, sizeof(e2)) == HTTP_OK && p2.ranges)
+                    str_copy(url_now, p2.eff, sizeof(url_now));
                 reprobed = 1;
             }
             if (++s->retries > 7) {
@@ -554,10 +582,22 @@ int http_download_auto(const char *url, const char *dest, uint64_t resume_from, 
 {
     if (conns > 1) {
         int rc = http_download_parallel(url, dest, resume_from, conns, o, total, err, err_size);
-        if (rc != HTTP_ERR_NORANGE) return rc;
-        /* il file parziale resta valido (contiguo): si continua con una sola connessione */
+        if (rc == HTTP_OK || rc == HTTP_ERR_CANCELED) return rc;
+        /* HTML (link a una pagina) e errori del server (403/404/410) sarebbero
+         * identici con una sola connessione: si riporta subito l'errore. */
+        if (rc == HTTP_ERR_HTML || rc == HTTP_ERR_STATUS) return rc;
+        /* Qualunque altro problema del percorso a più connessioni (server, rete,
+         * memoria): il file parziale resta contiguo, quindi il download riparte
+         * da lì con una sola connessione invece di fermarsi. */
+        if (o && o->cancel && *o->cancel) return HTTP_ERR_CANCELED;
         int64_t have = plat_file_size(dest);
-        resume_from = have > 0 ? (uint64_t)have : 0;
+        uint64_t done = have > 0 ? (uint64_t)have : 0;
+        if (rc == HTTP_ERR_FILE && done == 0) return rc;   /* disco o memoria: inutile riprovare */
+        char err2[256];
+        err2[0] = 0;
+        int rc2 = http_download(url, dest, done, o, total, err2, sizeof(err2));
+        if (rc2 != HTTP_ERR_CANCELED && err2[0]) str_copy(err, err2, err_size);
+        return rc2;
     }
     return http_download(url, dest, resume_from, o, total, err, err_size);
 }

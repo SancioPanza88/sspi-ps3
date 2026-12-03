@@ -70,9 +70,17 @@ static void do_flip(int id)
     }
 }
 
+/* Se l'XMB è aperto (pulsante PS) il flip può restare in sospeso a lungo:
+ * aspettare senza limite bloccherebbe il thread principale, quindi si tollera
+ * al massimo un terzo di secondo e poi si continua a disegnare. */
 static void wait_flip(void)
 {
-    while (gcmGetFlipStatus() != 0) usleep(200);
+    uint64_t start = plat_ticks_ms();
+    while (gcmGetFlipStatus() != 0) {
+        sysUtilCheckCallback();
+        if (plat_ticks_ms() - start > 300) break;
+        usleep(500);
+    }
     gcmResetFlipStatus();
 }
 
@@ -113,7 +121,9 @@ static int video_init(void)
         if (videoConfigure(VIDEO_PRIMARY, &vc, NULL, 0) != 0) return -1;
     }
     videoGetState(VIDEO_PRIMARY, 0, &state);
-    gcmSetFlipMode(GCM_FLIP_VSYNC);
+    /* Coda non bloccante: con VSYNC gcmSetFlip resta in attesa quando l'XMB
+     * (pulsante PS) prende il video e l'interfaccia si impunta. */
+    gcmSetFlipMode(GCM_FLIP_QUEUE);
 
     disp_w = res.width;
     disp_h = res.height;

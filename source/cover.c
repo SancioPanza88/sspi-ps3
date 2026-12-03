@@ -215,9 +215,9 @@ void cover_shutdown(void)
     pending = 0;
     want_gen++;
     plat_mutex_unlock(&lock);
-    /* Non si aspetta una rete bloccata: al massimo pochi secondi, poi il
-     * processo termina e la memoria viene liberata dal sistema. */
-    for (int i = 0; i < 100 && !worker_done; i++) plat_sleep_ms(50);
+    /* Non si aspetta una rete bloccata: l'uscita all'XMB deve essere veloce,
+     * il sistema libera la memoria all'uscita del processo. */
+    for (int i = 0; i < 20 && !worker_done; i++) plat_sleep_ms(50);
     plat_mutex_lock(&lock);
     if (worker_done) {
         for (int i = 0; i < COVER_SLOTS; i++) {
