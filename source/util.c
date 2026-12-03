@@ -6,7 +6,7 @@
 #include <string.h>
 #include <ctype.h>
 
-int g_lang = 0;
+int g_lang = 1; /* predefinito: inglese */
 
 void str_copy(char *dst, const char *src, size_t size)
 {

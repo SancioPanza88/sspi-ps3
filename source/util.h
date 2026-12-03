@@ -5,14 +5,16 @@
 #include <stddef.h>
 #include <stdarg.h>
 
+#include "i18n.h"
+
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 
-/* Lingua dell'interfaccia: 0 = italiano, 1 = inglese */
+/* Lingua dell'interfaccia: 0 italiano, 1 inglese, 2 spagnolo, 3 portoghese, 4 russo, 5 francese */
 extern int g_lang;
-#define L(it, en) (g_lang == 0 ? (it) : (en))
+#define L(it, en) loc_lookup(g_lang, (it), (en))
 
 void str_copy(char *dst, const char *src, size_t size);
 void str_cat(char *dst, const char *src, size_t size);

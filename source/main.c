@@ -8,6 +8,7 @@
 #include "queue.h"
 #include "http.h"
 #include "pair.h"
+#include "cover.h"
 #include "util.h"
 
 #ifdef SSPI_PS3
@@ -26,6 +27,7 @@ int main(int argc, char **argv)
     sources_init_registry();  /* i cataloghi vengono letti in background dall'interfaccia */
     queue_init();
     queue_start_worker();
+    cover_init();
     ui_init();
 
     uint64_t last_pair_try = 0;
@@ -44,6 +46,7 @@ int main(int argc, char **argv)
     }
 
     pair_stop();
+    cover_shutdown();
     queue_shutdown();
     ui_shutdown();
     sources_free_all();

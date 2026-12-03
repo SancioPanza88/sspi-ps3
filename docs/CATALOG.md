@@ -16,6 +16,7 @@ SSPI PS3 legge due formati. Il file può stare su un server web (HTTP/HTTPS) o s
       "name": "Nome del titolo",
       "region": "US",
       "description": "Testo mostrato nei dettagli (facoltativo)",
+      "cover": "https://example.com/covers/NPUB30001.jpg",
       "packages": [
         {
           "kind": "base",
@@ -43,6 +44,7 @@ SSPI PS3 legge due formati. Il file può stare su un server web (HTTP/HTTPS) o s
 | `titles[].name` | sì | Usato per la ricerca e per raggruppare le varianti di regione |
 | `titles[].titleId` | consigliato | Es. `NPUB30001`, `BLES01807`; abilita la ricerca per ID e il confronto con la Libreria |
 | `titles[].region` | no | `US`, `EU`, `JP`, `ASIA` (anche `USA`, `EUR`, `JPN`); se manca viene dedotta dal Title ID |
+| `titles[].cover` | no | URL diretto di una copertina JPEG (mostrata nei dettagli e salvata nella cache su HDD) |
 | `packages[].url` | sì | Link **diretto** `http://` o `https://` a un `.pkg`, `.zip`, `.rar` o `.7z` |
 | `packages[].kind` | no | `base`, `update`, `dlc`, `theme`, `homebrew` (default `base`) |
 | `packages[].size` | no | Byte; serve per il controllo dello spazio libero |
@@ -70,5 +72,6 @@ Senza intestazione l'ordine atteso è `TITLEID, REGION, NAME, URL[, SIZE]`.
 - I link devono scaricare direttamente il file: le pagine dei siti di hosting non funzionano (SSPI lo segnala).
 - Per i RAR multiparte usa la pagina del telefono e incolla tutte le parti insieme: vengono raggruppate in un solo download.
 - Limite: 60.000 titoli e 24 MB per catalogo.
+- Le copertine (`cover`) devono essere JPEG raggiungibili direttamente; se mancano, SSPI mostra un segnaposto.
 
 Esempio completo: [example-catalog.json](example-catalog.json).

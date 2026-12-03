@@ -21,11 +21,11 @@ int settings_region_count(void) { return (int)ARRAY_LEN(regions); }
 void settings_defaults(void)
 {
     memset(&g_settings, 0, sizeof(g_settings));
-    g_settings.lang = 0;
+    g_settings.lang = 1; /* predefinito: inglese */
     g_settings.staging = 0;
     g_settings.dest = 0;
     g_settings.pkg_mode = 0;
-    g_settings.conns = 4;
+    g_settings.conns = 8;
     g_settings.verify_tls = 1;
     g_settings.delete_archives = 1;
     g_settings.phone_enabled = 1;
@@ -50,11 +50,15 @@ void settings_load(void)
     json_t *j = json_parse(text, len, NULL, 0);
     free(text);
     if (!j) return;
-    g_settings.lang = CLAMP((int)json_num(j, "language", 0), 0, 1);
+    int ver = (int)json_num(j, "settingsVersion", 0);
+    g_settings.lang = CLAMP((int)json_num(j, "language", 1), 0, 5);
+    /* Dai file della 1.1.0 (senza settingsVersion) si parte in inglese e con 8 connessioni. */
+    if (ver < 2) { g_settings.lang = 1; g_settings.conns = 8; }
     g_settings.staging = CLAMP((int)json_num(j, "staging", 0), 0, 8);
     g_settings.dest = CLAMP((int)json_num(j, "destination", 0), 0, 8);
     g_settings.pkg_mode = CLAMP((int)json_num(j, "pkgMode", 0), 0, 1);
-    g_settings.conns = CLAMP((int)json_num(j, "connections", 4), 1, 8);
+    g_settings.conns = CLAMP((int)json_num(j, "connections", 8), 1, 8);
+    if (ver < 2) g_settings.conns = 8;
     g_settings.verify_tls = json_bool(j, "verifyTls", 1);
     g_settings.delete_archives = json_bool(j, "deleteArchives", 1);
     g_settings.phone_enabled = json_bool(j, "phoneEnabled", 1);
@@ -66,6 +70,7 @@ void settings_load(void)
         str_copy(g_settings.phone_token, tok, sizeof(g_settings.phone_token));
     json_free(j);
     g_lang = g_settings.lang;
+    if (ver < 2) settings_save();
 }
 
 void settings_save(void)
@@ -73,7 +78,7 @@ void settings_save(void)
     char p[512];
     sbuf_t b;
     sb_init(&b);
-    sb_printf(&b, "{\n  \"language\": %d,\n  \"staging\": %d,\n  \"destination\": %d,\n  \"pkgMode\": %d,\n  \"connections\": %d,\n  \"verifyTls\": %s,\n"
+    sb_printf(&b, "{\n  \"settingsVersion\": 2,\n  \"language\": %d,\n  \"staging\": %d,\n  \"destination\": %d,\n  \"pkgMode\": %d,\n  \"connections\": %d,\n  \"verifyTls\": %s,\n"
                   "  \"deleteArchives\": %s,\n  \"phoneEnabled\": %s,\n  \"phonePort\": %d,\n  \"region\": %d,\n"
                   "  \"sound\": %s,\n  \"phoneToken\": ",
               g_settings.lang, g_settings.staging, g_settings.dest, g_settings.pkg_mode, g_settings.conns,

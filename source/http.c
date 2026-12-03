@@ -26,7 +26,7 @@ static int sockopt_cb(void *clientp, curl_socket_t fd, curlsocktype purpose)
 {
     (void)clientp;
     if (purpose == CURLSOCKTYPE_IPCXN) {
-        int sizes[] = { 512 * 1024, 256 * 1024, 128 * 1024 };
+        int sizes[] = { 1024 * 1024, 512 * 1024, 256 * 1024 };
         for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
             if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sizes[i], sizeof(sizes[i])) == 0) break;
     }
@@ -154,7 +154,7 @@ int http_download(const char *url, const char *dest, uint64_t resume_from, const
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, dl_progress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, &d);
-    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 512L * 1024L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 1024L * 1024L);
     if (resume_from > 0) curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)resume_from);
 
     CURLcode rc = curl_easy_perform(c);
@@ -367,7 +367,7 @@ static void conn_setup(conn_t *c, const char *url)
     curl_easy_setopt(c->h, CURLOPT_ERRORBUFFER, c->errbuf);
     curl_easy_setopt(c->h, CURLOPT_WRITEFUNCTION, chunk_write);
     curl_easy_setopt(c->h, CURLOPT_WRITEDATA, c);
-    curl_easy_setopt(c->h, CURLOPT_BUFFERSIZE, 512L * 1024L);
+    curl_easy_setopt(c->h, CURLOPT_BUFFERSIZE, 1024L * 1024L);
     curl_easy_setopt(c->h, CURLOPT_LOW_SPEED_TIME, 45L);
 }
 
@@ -388,7 +388,7 @@ int http_download_parallel(const char *url, const char *dest, uint64_t resume_fr
     if (resume_from > total) resume_from = 0; /* file parziale incoerente: si ricomincia */
     if (resume_from == total) return HTTP_OK;
     uint64_t remaining = total - resume_from;
-    if (remaining < 2ULL * CHUNK_SIZE) return HTTP_ERR_NORANGE; /* file piccolo: basta una connessione */
+    if (remaining < 1ULL * CHUNK_SIZE) return HTTP_ERR_NORANGE; /* file piccolo: basta una connessione */
 
     conns = CLAMP(conns, 2, MAX_CONNS);
     uint64_t nchunks = (remaining + CHUNK_SIZE - 1) / CHUNK_SIZE;
@@ -486,7 +486,7 @@ int http_download_parallel(const char *url, const char *dest, uint64_t resume_fr
                 if (probe_url(url, &p2, e2, sizeof(e2)) == HTTP_OK && p2.ranges) str_copy(url_now, p2.eff, sizeof(url_now));
                 reprobed = 1;
             }
-            if (++s->retries > 6) {
+            if (++s->retries > 7) {
                 describe_error(cr, st, c->errbuf, err, en);
                 result = st >= 400 ? HTTP_ERR_STATUS : HTTP_ERR_NETWORK;
                 break;

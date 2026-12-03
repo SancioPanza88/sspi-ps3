@@ -16,7 +16,7 @@ typedef struct {
 typedef struct {
     char title_id[12];
     char region[8];
-    char *name, *norm, *group, *desc;
+    char *name, *norm, *group, *desc, *cover;
     pkg_entry_t *pkgs;
     int npkgs;
     int source;

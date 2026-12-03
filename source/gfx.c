@@ -193,6 +193,23 @@ void gfx_image(const image_t *img, int x, int y, int alpha)
     }
 }
 
+void gfx_image_scale(const image_t *img, int x, int y, int w, int h, int alpha)
+{
+    if (!img || !img->argb || img->w <= 0 || img->h <= 0 || w <= 0 || h <= 0) return;
+    for (int j = 0; j < h; j++) {
+        int yy = y + j;
+        if (yy < cy0 || yy >= cy1) continue;
+        const uint32_t *row = img->argb + (size_t)(j * img->h / h) * img->w;
+        for (int i = 0; i < w; i++) {
+            int xx = x + i;
+            if (xx < cx0 || xx >= cx1) continue;
+            uint32_t s = row[i * img->w / w];
+            int a = (int)(s >> 24) * alpha / 255;
+            if (a) plot(xx, yy, s & 0xFFFFFF, a);
+        }
+    }
+}
+
 /* ---------- testo ---------- */
 
 static const font_glyph_t *find_glyph(const font_t *f, int cp)

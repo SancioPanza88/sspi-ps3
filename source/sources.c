@@ -60,7 +60,7 @@ static void free_titles(source_t *s)
             free(p->label); free(p->url); free(p->password); free(p->version); free(p->fw); free(p->file_name);
         }
         free(t->pkgs);
-        free(t->name); free(t->norm); free(t->group); free(t->desc);
+        free(t->name); free(t->norm); free(t->group); free(t->desc); free(t->cover);
     }
     free(s->titles);
     s->titles = NULL;
@@ -217,6 +217,8 @@ static int parse_json_catalog(source_t *s, const char *text, size_t len, char *e
         region_normalize(json_str(row, "region", ""), t->region);
         t->name = str_dup(name);
         t->desc = dup_field(row, "description", NULL);
+        t->cover = dup_field(row, "cover", NULL);
+        if (t->cover && !valid_url(t->cover)) { free(t->cover); t->cover = NULL; }
         const json_t *pk = json_get(row, "packages");
         int np = (pk && pk->type == JSON_ARRAY) ? pk->count : 0;
         int single = (!np && valid_url(json_str(row, "url", NULL)));

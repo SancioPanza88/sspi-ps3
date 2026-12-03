@@ -1,151 +1,148 @@
 ![SSPI PS3](pkgfiles/PIC1.PNG)
 
-# SSPI PS3 — Super Simple Package Installer per PlayStation 3
+# SSPI PS3 — Super Simple Package Installer for PlayStation 3
 
-Porting per **PS3 (CFW o PS3HEN)** di [SSPI](https://github.com/Xyhlo/SSPI), il gestore di pacchetti per PS4.
-Cerca nei cataloghi di pacchetti che installi tu, scarica con **più connessioni in parallelo** e ripresa automatica,
-estrae ZIP/RAR/7z, verifica lo SHA-256 e **installa** i `.pkg` (coda di installazione dell'XMB) oppure li salva,
-insieme a cartelle di gioco e ISO, su **HDD o chiavetta USB**. Tutto con il controller, più una pagina web per il telefono.
+A PlayStation 3 (CFW or PS3HEN) port of [SSPI](https://github.com/Xyhlo/SSPI), the package manager for PS4.
+Browse package catalogs you add yourself, download with **parallel connections** and automatic resume,
+extract ZIP/RAR/7z, verify SHA-256 and **install** `.pkg` files (through the XMB install queue) or save them,
+together with game folders and ISOs, to the **internal HDD or a USB drive**. Everything works with the
+controller, plus a web page for your phone.
 
-> 🇬🇧 *English summary at the bottom.*
+The interface is in **English by default** and can be switched to **Italian, Spanish, Portuguese, Russian or
+French** from *Settings › Language*.
 
 ## Download
 
-- **Release**: scarica `SSPI-PS3.pkg` dalla pagina [Releases](https://github.com/SancioPanza88/sspi-ps3/releases).
-- **Ultima build**: ogni push compila il pacchetto in [GitHub Actions](https://github.com/SancioPanza88/sspi-ps3/actions)
-  e lo pubblica nel ramo [`pkg`](https://github.com/SancioPanza88/sspi-ps3/tree/pkg). Link diretto, comodo anche dal
-  browser del PS3: `https://github.com/SancioPanza88/sspi-ps3/raw/pkg/SSPI-PS3.pkg`
+- **Release**: download `SSPI-PS3.pkg` from the [Releases](https://github.com/SancioPanza88/sspi-ps3/releases) page.
+- **Latest build**: every push to `main` builds the package in
+  [GitHub Actions](https://github.com/SancioPanza88/sspi-ps3/actions) and publishes it to the
+  [`pkg`](https://github.com/SancioPanza88/sspi-ps3/tree/pkg) branch. Direct link, handy from the PS3 browser:
+  `https://github.com/SancioPanza88/sspi-ps3/raw/pkg/SSPI-PS3.pkg`
 
-| File | Per cosa |
+| File | Purpose |
 | --- | --- |
-| `SSPI-PS3.pkg` | Pacchetto da installare (firmato "retail", va bene per CFW e HEN) |
-| `SSPI-PS3-debug.pkg` | Variante non finalizzata, solo se il tuo CFW la richiede |
-| `EBOOT.BIN` | Eseguibile già firmato, per chi aggiorna a mano `/dev_hdd0/game/SSPI00001/USRDIR` |
+| `SSPI-PS3.pkg` | Installable package (retail-signed, works on CFW and HEN) |
+| `SSPI-PS3-debug.pkg` | Unfinalised variant, only if your CFW requires it |
+| `EBOOT.BIN` | Pre-signed executable, for manual updates of `/dev_hdd0/game/SSPI00001/USRDIR` |
 
-## Requisiti
+## Requirements
 
-- PS3 con **CFW** (es. Evilnat) oppure **PS3HEN** attivo, qualsiasi firmware 4.xx.
-- Connessione a internet.
-- Facoltativo: **webMAN MOD** o multiMAN per avviare cartelle di gioco e ISO salvate in `GAMES` / `PS3ISO`.
+- PS3 with **CFW** (e.g. Evilnat) or **PS3HEN** enabled, any 4.xx firmware.
+- Internet connection.
+- Optional: **webMAN MOD** or multiMAN to launch game folders and ISOs saved in `GAMES` / `PS3ISO`.
 
-## Installazione
+## Installation
 
-1. Copia `SSPI-PS3.pkg` nella radice di una chiavetta **FAT32**.
-2. Su HEN attiva prima HEN. Poi **Gioco › Package Manager › Installa pacchetti › Standard** (su CFW: *Install Package Files*).
-3. Avvia **SSPI PS3** dalla colonna Gioco.
+1. Copy `SSPI-PS3.pkg` to the root of a **FAT32** USB drive.
+2. On HEN, enable HEN first. Then open **Game › Package Manager › Install Package Files › Standard**
+   (on CFW: *Install Package Files*).
+3. Launch **SSPI PS3** from the Game column.
 
-## Primi passi
+## First steps
 
-1. **Aggiungi una sorgente** (un catalogo di pacchetti, vedi [docs/CATALOG.md](docs/CATALOG.md)):
-   - dal **telefono**: in *Impostazioni* inquadra il codice QR (stessa rete Wi-Fi) e incolla l'URL del catalogo;
-   - oppure *Impostazioni › Aggiungi sorgente da URL* con la tastiera a schermo;
-   - oppure metti un file `.json`/`.tsv` su una chiavetta e importalo da *Download › △ USB*.
-2. **Cerca** per titolo o Title ID (`NPUB30001`), apri un risultato e premi ✕ per scaricare
-   (□ scarica tutto in ordine: gioco base › aggiornamenti › DLC).
-   Nei dettagli △ sceglie la **destinazione** di quel download (HDD o una chiavetta USB collegata).
-3. Nella scheda **Download** segui l'avanzamento. Al termine, con destinazione HDD:
-   - *Installazione automatica* (predefinita): il `.pkg` va nella coda di installazione del sistema e il PS3 lo
-     installa **quando esci da SSPI e torni all'XMB** (se non parte, riavvia la console);
-   - *Package Manager*: il `.pkg` è in `/dev_hdd0/packages`, lo installi da **Gioco › Package Manager › Installa pacchetti › Standard**.
+1. **Add a source** (a package catalog, see [docs/CATALOG.md](docs/CATALOG.md)):
+   - from your **phone**: open *Settings* and scan the QR code (same Wi-Fi network), then paste the catalog URL;
+   - or *Settings › Add source from URL* using the on-screen keyboard;
+   - or put a `.json`/`.tsv` file on a USB drive and import it from *Downloads › △ USB*.
+2. **Search** by title or Title ID (`NPUB30001`), open a result and press ✕ to download
+   (□ queues everything in order: base game › updates › DLC).
+   In the details screen, △ switches the **destination** of that download (HDD or a connected USB drive).
+3. Follow the progress in the **Downloads** tab. When the destination is the HDD:
+   - *Automatic install* (default): the `.pkg` goes into the system install queue and the PS3 installs it
+     **when you quit SSPI and return to the XMB** (restart the console if it does not start);
+   - *Package Manager*: the `.pkg` is in `/dev_hdd0/packages`; install it from
+     **Game › Package Manager › Install Package Files › Standard**.
 
-## Comandi
+## Controls
 
-| Tasto | Azione |
+| Button | Action |
 | --- | --- |
-| Croce ✕ | Apri / scarica / azione principale (pausa, riprendi, riprova, installa) |
-| Cerchio ○ | Indietro / annulla |
-| Quadrato □ | Tastiera di ricerca · Scarica tutto · Rimuovi |
-| Triangolo △ | Aggiorna sorgenti · Destinazione (Dettagli) · Installa da USB · Aggiorna elenco |
-| L1 / R1 | Cambia scheda (Cerca, Download, Libreria, Impostazioni) |
-| L2 | Filtro regione (Cerca) · Filtro coda: Tutti/Attivi/Attenzione (Download) |
-| R2 | Vai ai Download |
-| SELECT | Pausa / riprendi tutti i download |
-| START | Rimuovi i completati dall'elenco · Conferma nella tastiera |
+| Cross ✕ | Open / download / main action (pause, resume, retry, install) |
+| Circle ○ | Back / cancel |
+| Square □ | Search keyboard · Download all · Remove |
+| Triangle △ | Refresh sources · Destination (Details) · Install from USB · Rescan |
+| L1 / R1 | Switch tab (Search, Downloads, Library, Settings) |
+| L2 | Region filter (Search) · Queue filter: All/Active/Attention (Downloads) |
+| R2 | Jump to Downloads |
+| SELECT | Pause / resume all downloads |
+| START | Clear finished downloads · Confirm on the keyboard |
 
-Sulle console giapponesi (Cerchio = conferma) i tasti ✕ e ○ vengono scambiati automaticamente.
+On Japanese consoles (Circle = confirm) ✕ and ○ are swapped automatically.
 
-## Funzioni
+## Features
 
-- **Sorgenti**: cataloghi JSON (`sspi-ps3-catalog-v1`) o TSV con link diretti, aggiornabili con un tasto.
-- **Ricerca** con la stessa logica di SSPI PS4: Title ID esatto, titolo, tutte le parole, numeri romani (*II* = *2*),
-  raggruppamento delle varianti di regione, filtro regione.
-- **Download veloci**: fino a 8 connessioni in parallelo (blocchi da 4 MB scritti in ordine), buffer TCP ampliati;
-  se il server non supporta le richieste parziali si passa da solo a una connessione.
-- **Coda di download** sequenziale con **ripresa** dopo pausa, errore o riavvio dell'app (senza perdere i dati già
-  arrivati), velocità e tempo stimato, controllo dello spazio libero.
-- **Verifica SHA-256** quando il catalogo la fornisce.
-- **Archivi** ZIP, RAR (anche multiparte `.partN.rar` e con password) e 7z: i `.pkg` contenuti vengono estratti e preparati.
-- **Download e destinazione su HDD o USB**, indipendenti tra loro (si può scaricare su USB e installare sull'HDD o
-  viceversa):
-  - `.pkg` → HDD: installazione automatica dall'XMB oppure `/dev_hdd0/packages`; → USB: radice della chiavetta, pronto
-    per *Package Manager › Installa pacchetti* (il sistema installa comunque i `.pkg` sull'HDD interno);
-  - cartelle di gioco (`PS3_GAME`) → `GAMES`, immagini ISO → `PS3ISO` / `PS2ISO` / `PSXISO` / `PSPISO`, su HDD o USB,
-    pronte per webMAN MOD / multiMAN;
-  - su FAT32 i file oltre 4 GB vengono divisi (`.66600…` per le cartelle, `.iso.0…` per le ISO PS3); un `.pkg` oltre
-    4 GB destinato a USB viene salvato sull'HDD.
-- **USB → HDD**: installa `.pkg`, ISO e archivi da `/dev_usb00x`, importa cataloghi.
-- **Libreria**: elenco dei contenuti in `/dev_hdd0/game` (da `PARAM.SFO`) con la versione installata; i risultati di
-  ricerca mostrano *Installato vX.XX*; ✕ cerca gli aggiornamenti di quel titolo.
-- **Pagina per il telefono** (porta 8333, protetta da codice): aggiungi link diretti (anche più parti RAR insieme),
-  aggiungi sorgenti, metti in pausa/riprendi/rimuovi/installa i download.
-- Interfaccia in **italiano** o **inglese**.
+- **Sources**: JSON catalogs (`sspi-ps3-catalog-v1`) or TSV files with direct links, refreshable with one button.
+- **Search** with the same logic as SSPI PS4: exact Title ID, title, all words, Roman numerals (*II* = *2*),
+  region variant grouping and a region filter.
+- **Fast downloads**: up to 8 parallel connections (default 8), 4 MB chunks written in order, larger TCP and
+  curl buffers, TCP keep-alive and 8 retries per chunk; if the server does not support partial requests SSPI
+  automatically falls back to a single connection.
+- **Cover art**: the details screen shows the cover from the catalog (`cover` field). Covers are downloaded in
+  a background thread, cached on the HDD (`userdata/covers`) and never block the interface.
+- **Download queue** with **resume** after pause, error or app restart (without losing received data), speed,
+  ETA and free-space checks.
+- **SHA-256 verification** when the catalog provides it.
+- **Archives**: ZIP, RAR (including multi-part `.partN.rar` and password-protected) and 7z; contained `.pkg`
+  files are extracted and prepared.
+- **Separate download and destination devices** (download to USB and install to HDD, or vice versa):
+  - `.pkg` → HDD: automatic install from the XMB or `/dev_hdd0/packages`; → USB: root of the drive, ready for
+    *Package Manager › Install Package Files* (the system still installs `.pkg` files on the internal HDD);
+  - game folders (`PS3_GAME`) → `GAMES`, ISO images → `PS3ISO` / `PS2ISO` / `PSXISO` / `PSPISO`, on HDD or USB,
+    ready for webMAN MOD / multiMAN;
+  - on FAT32, files over 4 GB are split (`.66600…` for folders, `.iso.0…` for PS3 ISOs); a `.pkg` over 4 GB
+    destined for USB is saved to the HDD instead.
+- **USB → HDD**: install `.pkg` files, ISOs and archives from `/dev_usb00x`, and import catalogs.
+- **Library**: list of content in `/dev_hdd0/game` (from `PARAM.SFO`) with the installed version; search results
+  show *Installed vX.XX*; ✕ searches for updates to that title.
+- **Phone page** (port 8333, protected by a pairing code): add direct links (including multi-part RAR sets),
+  add sources, pause/resume/remove/install downloads.
+- **Six interface languages**: English (default), Italian, Spanish, Portuguese, Russian and French.
 
-### Differenze rispetto alla versione PS4
+### Differences from the PS4 version
 
-| PS4 (originale) | PS3 (questo porting) |
+| PS4 (original) | PS3 (this port) |
 | --- | --- |
-| C# su runtime Mono + GoldHEN | C nativo con PSL1GHT, renderer software su RSX |
-| Worker residente in background | Il PS3 non esegue homebrew in background: i download avanzano con l'app aperta e riprendono al riavvio |
-| Installazione con BGFT di sistema | Coda di installazione dell'XMB (`/dev_hdd0/vsh/game_pkg`) oppure Package Manager |
-| Servizi debrid (Real-Debrid, TorBox…) | Non inclusi: servono link diretti |
-| Copertine, temi PS4, plugin GoldHEN | Non applicabili al PS3 |
-| Directory di sorgenti della community | Solo sorgenti aggiunte da te |
+| C# on the Mono runtime + GoldHEN | Native C with PSL1GHT, software renderer on RSX |
+| Resident background worker | The PS3 does not run homebrew in the background: downloads advance while the app is open and resume after a restart |
+| System BGFT installation | XMB install queue (`/dev_hdd0/vsh/game_pkg`) or Package Manager |
+| Debrid services (Real-Debrid, TorBox…) | Not included: direct links only |
+| PS4 cover art, themes, GoldHEN plugins | Not applicable to PS3 |
+| Community source directory | Only sources you add yourself |
 
-### Note
+### Notes
 
-- Le chiavette **FAT32** non accettano file oltre 4 GB: se l'area di download è su USB, i file più grandi vengono
-  scaricati automaticamente sull'HDD.
-- SSPI **non** chiama più webMAN MOD per installare con l'app aperta: webMAN lo consente solo dall'XMB e la richiesta
-  poteva bloccare la console. L'installazione automatica usa la coda di sistema.
-- L'interfaccia si ridisegna solo quando cambia qualcosa, per lasciare la CPU ai download.
-- L'HTTPS usa polarssl (TLS 1.2) con i certificati di `cacert.pem`. Se un server non viene verificato puoi disattivare
-  *Verifica certificati HTTPS* nelle Impostazioni.
-- Dati dell'app (impostazioni, coda, cataloghi): `/dev_hdd0/game/SSPI00001/USRDIR/userdata`.
+- **FAT32** drives do not accept files over 4 GB: if the download area is on USB, larger files are downloaded
+  to the HDD automatically.
+- SSPI **no longer** calls webMAN MOD to install while the app is open: webMAN only allows that from the XMB and
+  the request could freeze the console. Automatic install uses the system queue.
+- The interface redraws only when something changes, leaving the CPU free for downloads.
+- HTTPS uses polarssl (TLS 1.2) with the certificates in `cacert.pem`. If a server cannot be verified you can
+  disable *Verify HTTPS certificates* in Settings.
+- App data (settings, queue, catalogs, cover cache): `/dev_hdd0/game/SSPI00001/USRDIR/userdata`.
 
-## Compilare
+## Build
 
-La build ufficiale avviene in GitHub Actions (`.github/workflows/build.yml`) con la toolchain PSL1GHT precompilata di
-[bucanero/ps3toolchain](https://github.com/bucanero/ps3toolchain) in un container Ubuntu 20.04.
-Per una release basta creare un tag `vX.Y.Z`: il workflow pubblica i pacchetti nella pagina Releases.
+The official build runs in GitHub Actions (`.github/workflows/build.yml`) with the prebuilt PSL1GHT toolchain
+from [bucanero/ps3toolchain](https://github.com/bucanero/ps3toolchain) in an Ubuntu 20.04 container.
+For a release, create a `vX.Y.Z` tag: the workflow publishes the packages on the Releases page.
 
-In locale, con `PS3DEV`/`PSL1GHT` impostati:
+Locally, with `PS3DEV`/`PSL1GHT` set:
 
 ```sh
-make pkg            # produce SSPI-PS3.pkg e SSPI-PS3.gnpdrm.pkg
+make pkg            # produces SSPI-PS3.pkg and SSPI-PS3.gnpdrm.pkg
 ```
 
-Test su PC Linux (stessa logica e stessa interfaccia, fotogrammi salvati come immagini):
+Host test on Linux (same logic and interface, frames saved as images):
 
 ```sh
 make -f tools/host.mk
 SSPI_ROOT=/tmp/sspi SSPI_SCRIPT=script.txt SSPI_SHOTS=/tmp/shots ./host/sspi-host
 ```
 
-`tools/gen_font.py` rigenera l'atlante del font Inter, `tools/gen_images.py` il logo.
+`tools/gen_font.py` regenerates the Inter font atlas, `tools/gen_i18n.py` regenerates the translation tables
+and `tools/gen_images.py` the logo.
 
+## License
 
-## Licenza
-
-Codice originale di SSPI e di questo porting: [MIT](LICENSE). Componenti di terze parti: vedi
+Original SSPI code and this port: [MIT](LICENSE). Third-party components:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
-### 🇬🇧 English summary
-
-SSPI PS3 is a PS3 (CFW/PS3HEN) port of [SSPI](https://github.com/Xyhlo/SSPI). It searches package catalogs you add
-(JSON or TSV, see [docs/CATALOG.md](docs/CATALOG.md)), downloads them in a resumable queue, verifies SHA-256, extracts
-ZIP/RAR/7z with parallel connections, and installs the `.pkg` files through the XMB install queue (or leaves them for
-the Package Manager). Downloads and destinations can be on the HDD or on a USB drive, including game folders and ISOs
-for webMAN MOD. It also installs from USB, lists installed content, and offers a phone page (QR code in
-Settings) to send links and sources. Switch the language to English in *Impostazioni › Lingua*.

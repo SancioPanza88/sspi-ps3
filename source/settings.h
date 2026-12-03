@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 typedef struct {
-    int lang;             /* 0 italiano, 1 inglese */
+    int lang;             /* 0 italiano, 1 inglese, 2 spagnolo, 3 portoghese, 4 russo, 5 francese */
     int staging;          /* 0 = HDD interno, 1..8 = /dev_usb000..007 */
     int dest;             /* destinazione: 0 = HDD interno, 1..8 = /dev_usb000..007 */
     int pkg_mode;         /* .pkg su HDD: 0 = installazione automatica dall'XMB, 1 = Package Manager */

@@ -14,6 +14,7 @@
 #include "pair.h"
 #include "qrcodegen.h"
 #include "install.h"
+#include "cover.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -585,6 +586,7 @@ static void open_details(const result_t *r)
     sel_detail = 0;
     scroll_detail = 0;
     overlay = OV_DETAILS;
+    cover_request(detail.v[0]->title_id, detail.v[0]->cover);
     detail_gen = sources_generation();
     detail_dest = usb_present(g_settings.dest) ? g_settings.dest : 0;
 }
@@ -742,7 +744,7 @@ static int queue_pkg(const title_t *t, const pkg_entry_t *p, int quiet)
 
 static void details_input(void)
 {
-    if (btn(BTN_BACK)) { overlay = OV_NONE; return; }
+    if (btn(BTN_BACK)) { cover_request(NULL, NULL); overlay = OV_NONE; return; }
     list_nav(&sel_detail, &scroll_detail, ndrows, 5, 0);
     if (btn(BTN_OK) && ndrows > 0) queue_pkg(drows[sel_detail].t, drows[sel_detail].p, 0);
     if (btn(BTN_SQUARE) && ndrows > 0) {
@@ -753,14 +755,16 @@ static void details_input(void)
         ui_toast(m, n ? COL_OK : COL_WARN);
     }
     if (btn(BTN_TRIANGLE)) detail_dest = next_dest(detail_dest);
-    if (btn(BTN_R2)) { overlay = OV_NONE; tab = TAB_DOWNLOADS; }
+    if (btn(BTN_R2)) { cover_request(NULL, NULL); overlay = OV_NONE; tab = TAB_DOWNLOADS; }
 }
 
 static void draw_details(void)
 {
     title_t *t = detail.v[0];
     int x = 160, w = SCREEN_W - 320;
-    gfx_text_fit(FONT_LARGE, x, 108, t->name, w, COL_TEXT, 255);
+    int cw = 214, gap = 24;
+    int lw = w - cw - gap; /* spazio per la copertina a destra */
+    gfx_text_fit(FONT_LARGE, x, 108, t->name, lw, COL_TEXT, 255);
     int cx = x;
     char tmp[96];
     chip(cx, 152, t->title_id[0] ? t->title_id : "—", COL_TEXT, COL_TRACK);
@@ -779,7 +783,7 @@ static void draw_details(void)
     int dw = chip_w(dtxt);
     chip(x + w - dw - 34, 152, dtxt, COL_ACCENT, 0x1D2A3F);
     draw_glyph_btn(x + w - 26, 164, G_TRIANGLE);
-    if (t->desc) gfx_text_wrap(FONT_BODY, x, 188, t->desc, w, 2, COL_TEXT2, 255);
+    if (t->desc) gfx_text_wrap(FONT_BODY, x, 188, t->desc, lw, 2, COL_TEXT2, 255);
 
     int y = t->desc ? 244 : 196, rh = 76;
     gfx_text(FONT_SMALL, x, y, L("PACCHETTI DISPONIBILI", "AVAILABLE PACKAGES"), COL_TEXT3, 255);
@@ -788,10 +792,10 @@ static void draw_details(void)
         pkg_entry_t *p = drows[i].p;
         title_t *vt = drows[i].t;
         int s = i == sel_detail;
-        card(x, y, w, rh - 8, s);
+        card(x, y, lw, rh - 8, s);
         char head[256];
         str_printf(head, sizeof(head), "%s%s%s", pkg_kind_label(p->kind), p->label ? "  —  " : "", p->label ? p->label : "");
-        gfx_text_fit(FONT_MEDIUM, x + 22, y + 9, head, w - 260, COL_TEXT, 255);
+        gfx_text_fit(FONT_MEDIUM, x + 22, y + 9, head, lw - 260, COL_TEXT, 255);
         char sub[256], size[32] = "";
         if (p->size) format_size(p->size, size, sizeof(size));
         source_t *src = sources_get(vt->source);
@@ -799,14 +803,31 @@ static void draw_details(void)
                    p->version ? " · v" : "", p->version ? p->version : "",
                    p->fw ? " · FW " : "", p->fw ? p->fw : "",
                    src ? " · " : "", src ? src->name : "");
-        gfx_text_fit(FONT_SMALL, x + 22, y + 40, sub, w - 260, COL_TEXT2, 255);
-        if (size[0]) gfx_text_right(FONT_BODY, x + w - 24, y + 12, size, COL_TEXT, 255);
+        gfx_text_fit(FONT_SMALL, x + 22, y + 40, sub, lw - 260, COL_TEXT2, 255);
+        if (size[0]) gfx_text_right(FONT_BODY, x + lw - 24, y + 12, size, COL_TEXT, 255);
         const char *flag = queue_find_by_url(p->url) ? L("In coda", "Queued") : (archive_type(p->url) != ARC_NONE ? L("Archivio", "Archive") : "");
-        if (flag[0]) gfx_text_right(FONT_SMALL, x + w - 24, y + 40, flag, COL_ACCENT, 255);
+        if (flag[0]) gfx_text_right(FONT_SMALL, x + lw - 24, y + 40, flag, COL_ACCENT, 255);
         y += rh;
     }
     if (!ndrows) gfx_text(FONT_BODY, x, y + 10, L("Nessun pacchetto per questo titolo.", "No package for this title."), COL_TEXT2, 255);
-    scrollbar(x + w + 14, t->desc ? 270 : 222, 5 * rh - 8, scroll_detail, 5, ndrows);
+    scrollbar(x + lw + 14, t->desc ? 270 : 222, 5 * rh - 8, scroll_detail, 5, ndrows);
+
+    /* copertina */
+    int px = x + w - cw, py = 196, ph = 300;
+    gfx_rrect(px, py, cw, ph, 10, COL_CARD, 255);
+    const image_t *ci = cover_acquire();
+    if (ci) {
+        int iw = cw - 16, ih = ph - 16;
+        int dw = iw, dh = ci->w ? dw * ci->h / ci->w : ih;
+        if (dh > ih) { dh = ih; dw = ci->h ? dh * ci->w / ci->h : iw; }
+        gfx_image_scale(ci, px + (cw - dw) / 2, py + (ph - dh) / 2, dw, dh, 255);
+        cover_release();
+    } else if (cover_state() == COVER_LOADING) {
+        spinner(px + cw / 2, py + ph / 2, 12, COL_ACCENT);
+        gfx_text_center(FONT_SMALL, px + cw / 2, py + ph / 2 + 30, L("Caricamento copertina…", "Loading cover…"), COL_TEXT3, 255);
+    } else {
+        gfx_text_center(FONT_SMALL, px + cw / 2, py + ph / 2, L("Nessuna copertina", "No cover"), COL_TEXT3, 255);
+    }
 }
 
 /* ---------------- scheda Download ---------------- */
@@ -892,11 +913,9 @@ static uint32_t state_color(qstate_t s)
 static void draw_downloads(void)
 {
     int x = 160, w = SCREEN_W - 320;
-    static const char *filters_it[] = { "Tutti", "Attivi", "Attenzione" };
-    static const char *filters_en[] = { "All", "Active", "Attention" };
     int fx = x;
     for (int i = 0; i < 3; i++) {
-        const char *f = g_lang ? filters_en[i] : filters_it[i];
+        const char *f = i == 0 ? L("Tutti", "All") : i == 1 ? L("Attivi", "Active") : L("Attenzione", "Attention");
         int fw_ = gfx_text_w(FONT_BODY, f);
         gfx_text(FONT_BODY, fx, 104, f, i == dl_filter ? COL_TEXT : COL_TEXT3, 255);
         if (i == dl_filter) gfx_rect(fx, 132, fw_, 2, COL_TEXT);
@@ -1270,7 +1289,7 @@ static void update_qr(void)
 static void settings_change(int dir)
 {
     switch (sel_set) {
-    case S_LANG: g_settings.lang = !g_settings.lang; break;
+    case S_LANG: g_settings.lang = (g_settings.lang + (dir > 0 ? 1 : 5)) % 6; g_lang = g_settings.lang; break;
     case S_STAGING: {
         int n = plat_usb_count() + 1;
         g_settings.staging = (g_settings.staging + dir + n) % n;
@@ -1350,7 +1369,10 @@ static void draw_settings(void)
         const char *label = "";
         char val[96] = "";
         switch (i) {
-        case S_LANG: label = L("Lingua", "Language"); str_copy(val, g_settings.lang ? "English" : "Italiano", sizeof(val)); break;
+        case S_LANG: label = L("Lingua", "Language"); {
+            static const char *names[] = { "Italiano", "English", "Español", "Português", "Русский", "Français" };
+            str_copy(val, names[CLAMP(g_settings.lang, 0, 5)], sizeof(val));
+        } break;
         case S_STAGING: label = L("Scarica in (area di lavoro)", "Download to (staging)"); device_label(g_settings.staging, val, sizeof(val)); break;
         case S_DEST: label = L("Installa / salva in", "Install / save to"); device_label(g_settings.dest, val, sizeof(val)); break;
         case S_PKGMODE: label = L("Pacchetti .pkg sull'HDD", ".pkg packages on the HDD"); str_copy(val, g_settings.pkg_mode == 0 ? L("Installazione automatica", "Automatic install") : "Package Manager", sizeof(val)); break;
@@ -1379,8 +1401,8 @@ static void draw_settings(void)
                           "HDD: .pkg installed by the system. USB: .pkg ready for Package Manager, games in GAMES, ISOs in PS3ISO."); break;
     case S_PKGMODE: help = L("Automatica: il PS3 installa i .pkg quando torni all'XMB. Package Manager: li installi tu.",
                              "Automatic: the PS3 installs the .pkg files when you go back to the XMB. Package Manager: you install them."); break;
-    case S_CONNS: help = L("Più connessioni = download più veloci, se il server lo permette. Consigliato: 4.",
-                           "More connections = faster downloads, if the server allows it. Recommended: 4."); break;
+    case S_CONNS: help = L("Più connessioni = download più veloci, se il server lo permette. Consigliato: 8.",
+                           "More connections = faster downloads, if the server allows it. Recommended: 8."); break;
     case S_TLS: help = L("Disattiva solo se un server dà errori di certificato.", "Turn off only if a server gives certificate errors."); break;
     default: break;
     }
@@ -1452,8 +1474,17 @@ static const char *kb_rows[2][4] = {
     { "1234567890-=", "qwertyuiop/\\", "asdfghjkl:;'", "zxcvbnm,.?&%" },
     { "!@#$%^*()_+~", "QWERTYUIOP[]", "ASDFGHJKL\"|<", "ZXCVBNM<>{}#" },
 };
-static const char *kb_special_it[] = { "Maiusc", "Spazio", "Cancella", "https://", ".com", "OK" };
-static const char *kb_special_en[] = { "Shift", "Space", "Delete", "https://", ".com", "OK" };
+static const char *kb_special_label(int c)
+{
+    switch (c) {
+    case 0: return L("Maiusc", "Shift");
+    case 1: return L("Spazio", "Space");
+    case 2: return L("Cancella", "Delete");
+    case 3: return "https://";
+    case 4: return ".com";
+    default: return "OK";
+    }
+}
 
 static void kb_press(int row, int col)
 {
@@ -1533,7 +1564,7 @@ static void draw_keyboard(void)
         int s = kb.row == 4 && kb.col == c;
         uint32_t bg = c == 5 ? COL_ACCENT : (c == 0 && kb.shift ? 0x3A3A60 : COL_CARD_SEL);
         gfx_rrect(kx, ky, sw, kh, 8, s ? COL_TEXT : bg, 255);
-        const char *lab = g_lang ? kb_special_en[c] : kb_special_it[c];
+        const char *lab = kb_special_label(c);
         gfx_text_center(FONT_BODY, kx + sw / 2, ky + 14, lab, s ? 0x111111 : COL_TEXT, 255);
     }
 }
@@ -1758,7 +1789,7 @@ int ui_frame(uint32_t held)
         nh = 0;
         screen = L("Tastiera", "Keyboard");
         HINT(G_CROSS, L("Scrivi", "Type")); HINT(G_SQUARE, L("Cancella", "Delete")); HINT(G_TRIANGLE, L("Spazio", "Space"));
-        HINT(G_R2, g_lang ? "Shift" : "Maiusc"); HINT(G_START, "OK"); HINT(G_CIRCLE, L("Annulla", "Cancel"));
+        HINT(G_R2, L("Maiusc", "Shift")); HINT(G_START, "OK"); HINT(G_CIRCLE, L("Annulla", "Cancel"));
     }
     if (dlg.open) {
         draw_dialog();

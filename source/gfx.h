@@ -50,6 +50,8 @@ void gfx_circle(float cx, float cy, float r, uint32_t c, int alpha);
 void gfx_ring(float cx, float cy, float r, float t, uint32_t c, int alpha);
 void gfx_line(float x0, float y0, float x1, float y1, float thick, uint32_t c, int alpha);
 void gfx_image(const image_t *img, int x, int y, int alpha);
+/* Immagine ridimensionata (nearest neighbour) nell'area w x h. */
+void gfx_image_scale(const image_t *img, int x, int y, int w, int h, int alpha);
 
 int gfx_text(int font, int x, int y, const char *s, uint32_t c, int alpha);
 int gfx_text_w(int font, const char *s);

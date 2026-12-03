@@ -9,6 +9,10 @@ Il logo a cartuccia proviene dallo stesso repository.
 Font Inter di Rasmus Andersson, SIL Open Font License 1.1 (https://rsms.me/inter/).
 I glifi sono pre-renderizzati in `source/font_data.c`.
 
+## jpgd (JPEG decoder)
+`source/jpgd.cpp`, `source/jpgd.h`, `source/jpgd_idct.h` — Copyright (c) Rich Geldreich,
+licenza MIT (https://github.com/richgel999/jpeg-compressor). Usato solo per decodificare le copertine JPEG.
+
 ## QR Code generator
 `source/qrcodegen.c` / `source/qrcodegen.h` — Copyright (c) Project Nayuki, licenza MIT
 (https://www.nayuki.io/page/qr-code-generator-library).
