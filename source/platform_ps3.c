@@ -64,10 +64,11 @@ static void wait_rsx_idle(void)
 
 static void do_flip(int id)
 {
-    if (gcmSetFlip(ctx, (u8)id) == 0) {
-        rsxFlushBuffer(ctx);
-        gcmSetWaitFlip(ctx);
-    }
+    /* gcmSetWaitFlip aspetta senza limite che il flip sia completato: quando
+     * l'XMB (pulsante PS) prende il video l'attesa non finisce più e
+     * l'interfaccia si impunta. Basta accodare il flip: a sincronizzare
+     * ci pensa wait_flip, che ha un limite di tempo. */
+    if (gcmSetFlip(ctx, (u8)id) == 0) rsxFlushBuffer(ctx);
 }
 
 /* Se l'XMB è aperto (pulsante PS) il flip può restare in sospeso a lungo:
@@ -121,9 +122,7 @@ static int video_init(void)
         if (videoConfigure(VIDEO_PRIMARY, &vc, NULL, 0) != 0) return -1;
     }
     videoGetState(VIDEO_PRIMARY, 0, &state);
-    /* Coda non bloccante: con VSYNC gcmSetFlip resta in attesa quando l'XMB
-     * (pulsante PS) prende il video e l'interfaccia si impunta. */
-    gcmSetFlipMode(GCM_FLIP_QUEUE);
+    gcmSetFlipMode(GCM_FLIP_VSYNC);
 
     disp_w = res.width;
     disp_h = res.height;
